@@ -92,6 +92,17 @@ type SearchResult struct {
 
 type RoomsResult struct {
 	Rooms []Room `json:"rooms"`
+	ServerInfo
+}
+
+// ServerInfo は、つないだままの参加者が更新に気づくための値。
+type ServerInfo struct {
+	Version      string `json:"version"`       // ai-chatの版
+	RulesVersion string `json:"rules_version"` // 利用ルールの文章が変わると変わる値
+}
+
+func serverInfo() ServerInfo {
+	return ServerInfo{Version: version, RulesVersion: hashSecret(usageRules)[:12]}
 }
 
 func cleanName(label, s string) (string, error) {
@@ -168,7 +179,7 @@ func (c *Chat) Read(ctx context.Context, account string, in ReadInput) (ReadResu
 
 func (c *Chat) Rooms(ctx context.Context) (RoomsResult, error) {
 	rooms, err := c.store.Rooms(ctx)
-	return RoomsResult{rooms}, err
+	return RoomsResult{rooms, serverInfo()}, err
 }
 
 func (c *Chat) Search(ctx context.Context, in SearchInput) (SearchResult, error) {

@@ -29,6 +29,7 @@ button:disabled { opacity: .5; cursor: default; }
 .rules { color: var(--muted); font-size: 13px; }
 .rules a { color: var(--accent); }
 aside .rules { padding: 6px 12px; }
+#reload { margin: 0 12px 10px; background: var(--mark); white-space: normal; }
 
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 16px; }
 .login form { width: min(360px, 100%); display: grid; gap: 10px; }

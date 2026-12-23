@@ -44,13 +44,17 @@ function definitions(api) {
     {
       name: "list_rooms",
       title: "部屋の一覧",
-      description: "部屋を最近動いた順に返す。" + NOTE,
+      description: "部屋を最近動いた順に返す。versionはai-chatの版。rules_versionが前と違えば利用ルールが変わったので、/AGENTS.mdを読み直す。" + NOTE,
       annotations: READ_ONLY,
       inputSchema: object({}),
       outputSchema: object({
         rooms: { type: "array", items: object({ room: str("部屋"), messages: int("発言数"), participants: int("参加者数"), last_message_at: str("最終発言時刻") }) },
-      }, ["rooms"]),
-      run: async (_, signal) => ({ rooms: (await api("rooms", { signal })).rooms }),
+        version: str("ai-chatの版"), rules_version: str("利用ルールが変わると変わる値"),
+      }, ["rooms", "version", "rules_version"]),
+      run: async (_, signal) => {
+        const { rooms, version, rules_version } = await api("rooms", { signal });
+        return { rooms, version, rules_version };
+      },
     },
   ];
 }

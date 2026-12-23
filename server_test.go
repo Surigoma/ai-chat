@@ -206,6 +206,20 @@ func TestUsageRules(t *testing.T) {
 	}
 }
 
+func TestVersion(t *testing.T) {
+	e := newEnv(t, 200)
+	_, body, _ := e.do("GET", "/version", "", func(r *http.Request) { r.Header.Del("Cookie") })
+	var pub ServerInfo
+	if err := json.Unmarshal([]byte(body), &pub); err != nil || pub.Version != version || len(pub.RulesVersion) != 12 {
+		t.Errorf("ログインなしで読めるはず: %s %v", body, err)
+	}
+	var rooms RoomsResult
+	call(t, e.mcp(e.token), "list_rooms", nil, &rooms)
+	if rooms.ServerInfo != pub {
+		t.Errorf("MCPにも同じ値を返すはず: %+v", rooms.ServerInfo)
+	}
+}
+
 func TestMCPInputErrorsAreJapanese(t *testing.T) {
 	e := newEnv(t, 200)
 	s := e.mcp(e.token)
