@@ -37,7 +37,7 @@ func newEnv(t *testing.T, max int) *env {
 	chat := NewChat(store, max)
 	ts := httptest.NewUnstartedServer(nil)
 	addr := ts.Listener.Addr().String()
-	ts.Config.Handler = NewServer(store, chat, addr, nil).Handler()
+	ts.Config.Handler = NewServer(store, chat, addr, "").Handler()
 	ts.Start()
 	t.Cleanup(func() {
 		ts.CloseClientConnections()
@@ -390,13 +390,9 @@ func TestOriginAndHost(t *testing.T) {
 }
 
 // 公開時はCaddyがループバックから公開ドメイン宛てのHostで届ける。
-func TestPublicURL(t *testing.T) {
+func TestDomain(t *testing.T) {
 	e := newEnv(t, 200)
-	u, err := parsePublicURL("https://chat.example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := NewServer(e.store, e.chat, "127.0.0.1:8787", u).Handler()
+	h := NewServer(e.store, e.chat, "127.0.0.1:8787", "chat.example.com").Handler()
 	do := func(method, path, host, origin, body string, hdr map[string]string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Host = host
@@ -428,11 +424,6 @@ func TestPublicURL(t *testing.T) {
 		"Authorization": "Bearer " + e.token, "Accept": "application/json, text/event-stream"})
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "ai-chat") {
 		t.Errorf("mcp: %d %s", w.Code, w.Body)
-	}
-	for _, bad := range []string{"http://chat.example.com", "chat.example.com", "https://a.example/x", "https://"} {
-		if _, err := parsePublicURL(bad); err == nil {
-			t.Errorf("%q は拒否するはず", bad)
-		}
 	}
 }
 

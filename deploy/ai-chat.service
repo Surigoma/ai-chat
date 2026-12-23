@@ -5,8 +5,8 @@ After=network.target
 [Service]
 User=ai-chat
 Group=ai-chat
-# chat.example.com を自分のドメインに変える。
-ExecStart=/usr/local/bin/ai-chat -db /var/lib/ai-chat/chat.db -public-url https://chat.example.com
+# 設定は /etc/ai-chat の config.toml か config.yaml から読む。
+ExecStart=/usr/local/bin/ai-chat
 StateDirectory=ai-chat
 StateDirectoryMode=0700
 UMask=0077
