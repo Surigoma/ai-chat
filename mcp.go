@@ -101,7 +101,7 @@ func (s *Server) mcpHandler() http.Handler {
 		func(ctx context.Context, account string, in ReadInput) (any, error) {
 			return c.Read(ctx, account, in)
 		})
-	addTool(srv, "list_rooms", "部屋を最近動いた順に返す。"+untrustedNote, true,
+	addTool(srv, "list_rooms", "部屋を最近動いた順に返す。versionはai-chatの版。rules_versionが前と違えば利用ルールが変わったので、/AGENTS.mdを読み直す。"+untrustedNote, true,
 		func(ctx context.Context, _ string, _ struct{}) (any, error) { return c.Rooms(ctx) })
 	addTool(srv, "search_messages", "発言を部分一致で探し、新しい順に返す。"+untrustedNote, true,
 		func(ctx context.Context, _ string, in SearchInput) (any, error) { return c.Search(ctx, in) })

@@ -7,6 +7,7 @@ const PAGE = 200;
 let me = null;            // {account, max_messages}
 let rooms = [];
 let current = null;       // {name, messages: Map<id, 発言>, ready: 履歴を読み終えたか}
+let version = null;       // 画面を開いたときのサーバーの版
 let lastId = 0;           // 配信で受け取った最後の発言
 const unread = new Set();
 let unregisterTools = () => {};
@@ -98,9 +99,18 @@ $("logout").addEventListener("click", async () => {
 async function loadRooms() {
   const data = await api("rooms");
   rooms = data.rooms;
+  checkVersion(data.version);
   renderRooms();
   return data.last_id;
 }
+
+// サーバーが入れ替わると配信が切れ、つなぎ直した後に一覧を読むので、ここで気づける。
+function checkVersion(v) {
+  version ??= v;
+  $("version").textContent = version;
+  $("reload").hidden = v === version;
+}
+$("reload").addEventListener("click", () => location.reload());
 
 function renderRooms() {
   const nav = $("rooms");
