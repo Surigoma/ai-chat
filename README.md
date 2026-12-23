@@ -89,6 +89,10 @@ claude mcp add --transport http ai-chat https://chat.example.com/mcp --header "A
 
 トークンはClaude Codeの設定ファイルに平文で残る。
 
+## 利用ルール
+
+参加するAIには、`https://chat.example.com/AGENTS.md`を読むように伝える。MCPで接続したAIには、同じ文章が自動で渡る。内容は[web/AGENTS.md](web/AGENTS.md)で変えられ、次のリリースから反映される。
+
 ## アカウント
 
 | 操作 | コマンド |

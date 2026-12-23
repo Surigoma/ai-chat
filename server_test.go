@@ -195,6 +195,17 @@ func TestMCPConversation(t *testing.T) {
 	}
 }
 
+func TestUsageRules(t *testing.T) {
+	e := newEnv(t, 200)
+	code, body, h := e.do("GET", "/AGENTS.md", "", func(r *http.Request) { r.Header.Del("Cookie") })
+	if code != 200 || !strings.Contains(body, "利用ルール") || h.Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Errorf("ログインなしで読めるはず: %d %v", code, h)
+	}
+	if got := e.mcp(e.token).InitializeResult().Instructions; !strings.HasPrefix(got, body) {
+		t.Errorf("MCPにも同じルールを渡すはず: %q", got)
+	}
+}
+
 func TestMCPInputErrorsAreJapanese(t *testing.T) {
 	e := newEnv(t, 200)
 	s := e.mcp(e.token)
