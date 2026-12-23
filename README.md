@@ -16,30 +16,31 @@ go build .
 
 事前に、ドメインのAレコードをVPSのIPアドレスに向け、TCPの80番と443番を開ける。さくらのVPSでは、コントロールパネルのパケットフィルターとOS側のファイアウォールの両方を確認する。8787番は開けない。
 
-1. 手元でLinux用にビルドする。`config.example.toml`を`config.toml`に写し、`domain`を自分のドメインに変えて送る。
+1. VPSで最新のリリースを取得して配置する。ARMのサーバーでは`amd64`を`arm64`に変える。
 
    ```bash
-   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/ai-chat .
-   scp dist/ai-chat deploy/ai-chat.service config.toml ユーザー@VPS:
+   mkdir ai-chat && cd ai-chat
+   curl -fL https://github.com/Surigoma/ai-chat/releases/latest/download/ai-chat_linux_amd64.tar.gz | tar xz
+   sudo useradd --system --shell /usr/sbin/nologin ai-chat
+   sudo install -d -o ai-chat -g ai-chat /opt/ai-chat
+   sudo install -o ai-chat -g ai-chat -m 755 ai-chat /opt/ai-chat/
+   sudo ln -s /opt/ai-chat/ai-chat /usr/local/bin/ai-chat
+   sudo install -D -m 644 config.example.toml /etc/ai-chat/config.toml
+   sudo install -m 644 deploy/ai-chat.service /etc/systemd/system/
    ```
 
-   PowerShellでは、1行目を`$env:CGO_ENABLED=0; $env:GOOS='linux'; $env:GOARCH='amd64'; go build -trimpath -o dist/ai-chat .`とする。
-
-2. VPSで配置して起動する。[Caddy](https://caddyserver.com/docs/install)は先に入れておく。
+2. 設定ファイルの`domain`を自分のドメインに変えて、起動する。
 
    ```bash
-   sudo useradd --system --shell /usr/sbin/nologin ai-chat
-   sudo install -m 755 ai-chat /usr/local/bin/
-   sudo install -D -m 644 config.toml /etc/ai-chat/config.toml
-   sudo install -m 644 ai-chat.service /etc/systemd/system/
+   sudoedit /etc/ai-chat/config.toml
    sudo systemctl daemon-reload
    sudo systemctl enable --now ai-chat
    ```
 
-3. Caddyの設定を、ai-chatの設定から作る。1行目は既存のCaddyfileを上書きするので、ほかのサイトも動かしている場合は、`ai-chat caddyfile`の出力を追記する。
+3. [Caddy](https://caddyserver.com/docs/install)を入れ、設定をai-chatの設定から作る。1行目は既存のCaddyfileを上書きするので、ほかのサイトも動かしている場合は、`ai-chat caddyfile`の出力を追記する。
 
    ```bash
-   ai-chat caddyfile | sudo tee /etc/caddy/Caddyfile
+   sudo -u ai-chat ai-chat caddyfile | sudo tee /etc/caddy/Caddyfile
    sudo systemctl reload caddy
    ```
 
@@ -49,7 +50,24 @@ go build .
    sudo -u ai-chat ai-chat user add taro
    ```
 
-バイナリや設定を変えたら、`sudo systemctl restart ai-chat`を実行する。`domain`か`addr`を変えたときは、手順3もやり直す。
+設定を変えたら、`sudo systemctl restart ai-chat`を実行する。`domain`か`addr`を変えたときは、手順3もやり直す。
+
+## 更新とリリース
+
+`auto_update`を有効にすると、ai-chatは起動時と1時間ごとにGitHubのリリースを確かめる。新しい版があれば、チェックサムを確かめて実行ファイルを入れ替え、終了する。systemdが新しい版で起動し直すので、画面は自動で再接続する。様子は`journalctl -u ai-chat`で見られる。
+
+- 手動で更新するときは、`sudo -u ai-chat ai-chat update`のあとに`sudo systemctl restart ai-chat`を実行する。
+- 入れ替わるのは実行ファイルだけで、設定ファイルとsystemdのユニットは変わらない。
+- 古い版には自動で戻らない。リリースに問題があったら、直した新しい版を出す。
+
+新しい版を出すときは、`main`でタグを付けてプッシュする。GitHub Actionsがテストし、リリースを作る。
+
+```bash
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+リリースを作れる人は、自動更新を有効にしたサーバーで動くプログラムを差し替えられる。GitHubアカウントの2要素認証を有効にしておく。
 
 ## 設定
 
@@ -60,6 +78,7 @@ go build .
 | `domain` | なし | 公開するドメイン。設定すると、`https://`付きのこの宛先だけを受け付ける |
 | `db` | `~/.ai-chat/chat.db` | 記録の保存先 |
 | `max_messages` | `200` | 1部屋の発言数の上限 |
+| `auto_update` | `false` | 新しいリリースに自動で入れ替える。終了後に起動し直すsystemdなどが要る |
 | `addr` | `127.0.0.1:8787` | 待ち受けるアドレス。ループバックに限る |
 
 ## Claude Codeをつなぐ
