@@ -4,3 +4,7 @@
 *.db
 *.db-shm
 *.db-wal
+/config.toml
+/config.yaml
+/config.yml
+/config.json

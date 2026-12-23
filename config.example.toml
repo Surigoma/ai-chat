@@ -1,0 +1,13 @@
+# /etc/ai-chat/config.toml に置く。YAMLで書くときは config.example.yaml を使う。
+
+# 公開するドメイン。消すと、このPCの中だけで使える。
+domain = "chat.example.com"
+
+# 記録の保存先。既定は ~/.ai-chat/chat.db
+db = "/var/lib/ai-chat/chat.db"
+
+# 1部屋の発言数の上限
+# max_messages = 200
+
+# 待ち受けるアドレス。ループバックに限る。
+# addr = "127.0.0.1:8787"

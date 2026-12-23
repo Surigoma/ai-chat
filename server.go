@@ -30,12 +30,12 @@ type Server struct {
 	secure bool            // HTTPSで公開しているか
 }
 
-// NewServer は、publicURLがあればその宛先だけを、なければaddr宛てだけを受け付ける。
-func NewServer(store *Store, chat *Chat, addr string, publicURL *url.URL) *Server {
+// NewServer は、domainがあればそのHTTPSの宛先だけを、なければaddr宛てだけを受け付ける。
+func NewServer(store *Store, chat *Chat, addr string, domain string) *Server {
 	s := &Server{store: store, chat: chat, hosts: map[string]bool{}, origin: map[string]bool{}}
-	if publicURL != nil {
+	if domain != "" {
 		s.secure = true
-		s.allow("https", publicURL.Host)
+		s.allow("https", domain)
 		return s
 	}
 	s.allow("http", addr)
