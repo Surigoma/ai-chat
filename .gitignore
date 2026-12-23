@@ -1,0 +1,6 @@
+/ai-chat
+/ai-chat.exe
+/dist/
+*.db
+*.db-shm
+*.db-wal
