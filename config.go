@@ -21,6 +21,7 @@ type Config struct {
 	Addr        string `toml:"addr" yaml:"addr"`                 // 待ち受けるアドレス。ループバックに限る
 	DB          string `toml:"db" yaml:"db"`                     // 記録の保存先
 	MaxMessages int    `toml:"max_messages" yaml:"max_messages"` // 1部屋の発言数の上限
+	AutoUpdate  bool   `toml:"auto_update" yaml:"auto_update"`   // 新しいリリースに自動で入れ替える
 }
 
 // 設定ファイルを探す順。同じ場所には1つだけ置ける。

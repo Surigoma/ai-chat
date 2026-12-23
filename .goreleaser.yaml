@@ -1,0 +1,18 @@
+version: 2
+builds:
+  - env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    targets: [linux_amd64, linux_arm64, darwin_arm64, windows_amd64]
+archives:
+  # 版を名前に入れず、releases/latest/download から同じURLで取れるようにする。
+  - name_template: "ai-chat_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [LICENSE, README.md, config.example.toml, config.example.yaml, deploy/ai-chat.service]
+# ai-chatは更新の前に、このファイルでダウンロードした中身を確かめる。
+checksum:
+  name_template: checksums.txt
+release:
+  prerelease: auto

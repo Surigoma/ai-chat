@@ -15,14 +15,14 @@ import (
 	"time"
 )
 
-const version = "1.0.0"
-
 const usage = `使い方:
   ai-chat [-config ファイル]                    サーバーを動かす
   ai-chat [-config ファイル] user add 名前      アカウントを作り、トークンを表示する
   ai-chat [-config ファイル] user list          アカウントの一覧
   ai-chat [-config ファイル] user remove 名前   アカウントを消し、トークンを無効にする
   ai-chat [-config ファイル] caddyfile          Caddyの設定を表示する
+  ai-chat update                                最新のリリースに入れ替える
+  ai-chat version                               版を表示する
 
 -config を省くと、/etc/ai-chat、今のフォルダの順に
 config.toml、config.yaml、config.yml、config.json を探す。
@@ -39,6 +39,24 @@ func main() {
 }
 
 func run(path string, args []string) error {
+	if len(args) == 1 {
+		switch args[0] {
+		case "version":
+			fmt.Println(version)
+			return nil
+		case "update":
+			v, err := selfUpdate(context.Background())
+			if err != nil {
+				return err
+			}
+			if v == "" {
+				fmt.Println("最新です:", version)
+			} else {
+				fmt.Printf("%s から %s に更新しました。動いているサーバーは再起動してください\n", version, v)
+			}
+			return nil
+		}
+	}
 	cfg, err := LoadConfig(path)
 	if err != nil {
 		return err
@@ -117,6 +135,10 @@ func runServer(cfg Config) error {
 		log.Printf("%s で待ち受け、https://%s として公開します", cfg.Addr, cfg.Domain)
 	} else {
 		log.Printf("http://%s/ で開けます", cfg.Addr)
+	}
+	log.Print("版: ", version)
+	if cfg.AutoUpdate {
+		go autoUpdate(ctx, cancel)
 	}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()

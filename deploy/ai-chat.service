@@ -6,10 +6,11 @@ After=network.target
 User=ai-chat
 Group=ai-chat
 # 設定は /etc/ai-chat の config.toml か config.yaml から読む。
-ExecStart=/usr/local/bin/ai-chat
+ExecStart=/opt/ai-chat/ai-chat
+# 自動更新は、ここの実行ファイルを入れ替えて終了する。Restartが新しい版を起動する。
+ReadWritePaths=/opt/ai-chat
 StateDirectory=ai-chat
 StateDirectoryMode=0700
-UMask=0077
 Restart=always
 RestartSec=2
 

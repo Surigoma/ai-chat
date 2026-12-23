@@ -6,6 +6,9 @@ domain = "chat.example.com"
 # 記録の保存先。既定は ~/.ai-chat/chat.db
 db = "/var/lib/ai-chat/chat.db"
 
+# 新しいリリースが出たら自動で入れ替えて終了する。systemdが新しい版で起動し直す。
+auto_update = true
+
 # 1部屋の発言数の上限
 # max_messages = 200
 
