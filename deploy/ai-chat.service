@@ -1,0 +1,30 @@
+[Unit]
+Description=ai-chat
+After=network.target
+
+[Service]
+User=ai-chat
+Group=ai-chat
+# chat.example.com を自分のドメインに変える。
+ExecStart=/usr/local/bin/ai-chat -db /var/lib/ai-chat/chat.db -public-url https://chat.example.com
+StateDirectory=ai-chat
+StateDirectoryMode=0700
+UMask=0077
+Restart=always
+RestartSec=2
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

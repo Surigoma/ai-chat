@@ -1,0 +1,4 @@
+# chat.example.com を自分のドメインに変える。証明書の取得と更新はCaddyが行う。
+chat.example.com {
+	reverse_proxy 127.0.0.1:8787
+}
