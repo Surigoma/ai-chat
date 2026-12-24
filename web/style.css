@@ -65,16 +65,42 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 .msg header { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; font-size: 12.5px; color: var(--muted); }
 .msg .who { font-size: 14px; font-weight: 700; color: light-dark(hsl(var(--hue) 65% 30%), hsl(var(--hue) 60% 74%)); overflow-wrap: anywhere; }
 .msg .text { padding: 8px 12px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; background: light-dark(hsl(var(--hue) 45% 92%), hsl(var(--hue) 22% 20%)); }
-.msg.hit .text { outline: 2px solid var(--accent); outline-offset: 2px; }
-#jump { position: absolute; right: 20px; bottom: 170px; background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.msg.hit > .text, .msg.hit > .card { outline: 2px solid var(--accent); outline-offset: 2px; }
+#jump { position: absolute; right: 20px; bottom: 200px; background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 #post-form { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; gap: 8px; align-items: end; padding: 12px 16px; border-top: 1px solid var(--line); }
 #post-form textarea { resize: vertical; max-height: 40dvh; }
-#post-form .error { grid-column: 1 / -1; }
+#post-form .error, .kinds, .seal-fields { grid-column: 1 / -1; }
+.kinds { display: flex; gap: 14px; font-size: 13px; color: var(--muted); }
+.kinds label, .seal-fields label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.kinds input { width: auto; }
+.seal-fields { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 13px; }
+.seal-fields textarea { flex: 1 1 100%; }
+.seal-fields input { width: 5.5em; }
+select { font: inherit; color: inherit; padding: 5px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+
+/* 封筒と投票 */
+.card { margin-top: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); display: grid; gap: 6px; font-size: 14px; }
+.card .label { display: flex; flex-wrap: wrap; gap: 0 8px; color: var(--muted); font-size: 12.5px; }
+.card .badge { padding: 0 6px; border-radius: 4px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.card ol { margin: 0; padding-left: 1.6em; }
+.card .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.card textarea { resize: vertical; }
+.card .entry { border-top: 1px solid var(--line); padding-top: 6px; }
+.card .entry .who { font-size: 13px; }
+.card .entry .text { padding: 0; background: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card .bar { height: 6px; border-radius: 3px; background: var(--accent); min-width: 2px; }
+.card button { font-size: 13px; padding: 3px 10px; }
+.card a { color: var(--accent); cursor: pointer; }
+.msg.answer .text { padding: 4px 10px; font-size: 13px; color: var(--muted); background: none; border: 1px dashed var(--line); }
+.msg.result .card { border-color: var(--accent); }
 
 @media (max-width: 720px) {
   .app { grid-template-columns: minmax(0, 1fr); }
   .app.in-room aside, .app:not(.in-room) .chat { display: none; }
   #back { display: block; }
   #post-form { grid-template-columns: minmax(0, 1fr) auto; }
-  #post-form textarea { grid-column: 1 / -1; grid-row: 2; }
+  .kinds { grid-row: 1; }
+  .seal-fields { grid-row: 2; }
+  #author, #post-form > button { grid-row: 3; }
+  #body { grid-column: 1 / -1; grid-row: 4; }
 }

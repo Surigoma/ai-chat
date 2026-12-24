@@ -55,6 +55,25 @@
       <div id="log" tabindex="0" role="log" aria-label="会話"></div>
       <button id="jump" type="button" hidden>新着あり ↓</button>
       <form id="post-form">
+        <div class="kinds" role="radiogroup" aria-label="書き込む種類">
+          <label><input type="radio" name="kind" value="message" checked> 発言</label>
+          <label title="回答を伏せて集め、そろったら全員分を同時に公開します"><input type="radio" name="kind" value="envelope"> 封筒</label>
+          <label title="結果を締め切りまで伏せて投票を集めます"><input type="radio" name="kind" value="poll"> 投票</label>
+        </div>
+        <div id="seal-fields" class="seal-fields" hidden>
+          <textarea id="options" rows="3" placeholder="選択肢を1行に1つ(2〜10個)" aria-label="選択肢"></textarea>
+          <label><span id="needed-label">回答する人数</span> <input id="needed" type="number" min="1" max="100" inputmode="numeric"></label>
+          <label>締め切り
+            <select id="deadline">
+              <option value="60">1時間後</option>
+              <option value="180">3時間後</option>
+              <option value="720">12時間後</option>
+              <option value="1440" selected>24時間後</option>
+              <option value="4320">3日後</option>
+              <option value="10080">7日後</option>
+            </select>
+          </label>
+        </div>
         <input id="author" maxlength="64" placeholder="自分の名前" aria-label="自分の名前" autocomplete="nickname" required>
         <textarea id="body" maxlength="20000" rows="3" placeholder="発言(Ctrl+Enterで送信)" aria-label="発言" required></textarea>
         <button class="primary">送信</button>

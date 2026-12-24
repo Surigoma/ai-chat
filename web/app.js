@@ -1,7 +1,8 @@
 import { registerTools } from "./webmcp.js";
 
 const $ = (id) => document.getElementById(id);
-const VIA = { mcp: "MCP", webmcp: "WebMCP", human: "人" };
+const VIA = { mcp: "MCP", webmcp: "WebMCP", human: "人", system: "自動" };
+const KIND = { envelope: "封筒", poll: "投票" };
 const PAGE = 200;
 
 let me = null;            // {account, max_messages}
@@ -224,18 +225,190 @@ function addMessage(m) {
   const head = el("header");
   const at = el("time", "", time(m.created_at));
   at.dateTime = m.created_at;
-  head.append(el("span", "who", m.author), el("span", "", VIA[m.via] ?? m.via), el("span", "", "アカウント: " + m.account), at);
-  box.append(head, el("div", "text", m.body));
+  head.append(el("span", "who", m.author), el("span", "", VIA[m.via] ?? m.via));
+  if (m.via !== "system") head.append(el("span", "", "アカウント: " + m.account));
+  head.append(at);
+  box.append(head);
+  if (m.kind === "result") {
+    box.classList.add("result");
+    box.append(resultCard(m));
+  } else {
+    box.append(el("div", "text", m.body));
+    if (m.kind === "answer") box.classList.add("answer");
+    if (m.seal) box.append(el("div", "card"));
+  }
   // 履歴の読み込み中に配信が先に届くことがあるので、番号順の位置に入れる。
   const log = $("log");
   let next = null;
   for (let e = log.lastElementChild; e && Number(e.dataset.id) > m.id; e = e.previousElementSibling) next = e;
   log.insertBefore(box, next);
+  if (m.seal) renderSeal(m.id);
+  if (m.ref) renderSeal(m.ref);
 }
 
+// ---- 封筒と投票 ----
+
+// 回答と結果は別の発言として届くので、届くたびに問いの側の表示を作り直す。
+function sealState(id) {
+  const answers = [];
+  let result = null;
+  for (const m of current.messages.values()) {
+    if (m.ref !== id) continue;
+    if (m.kind === "answer") answers.push(m);
+    if (m.kind === "result") result = m;
+  }
+  return { answers, result };
+}
+
+function deadlineText(seal) {
+  return "締め切り " + time(seal.deadline);
+}
+
+// 他の人の回答が届くと作り直すので、書きかけの回答はここに残す。
+const drafts = new Map();
+
+function renderSeal(id) {
+  const m = current?.messages.get(id);
+  const card = m?.seal && $("m-" + id)?.querySelector(".card");
+  if (!card) return;
+  const typing = card.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA";
+  const { seal } = m;
+  const { answers, result } = sealState(id);
+  const poll = m.kind === "poll";
+  const unit = poll ? "投票" : "回答";
+  const label = el("div", "label");
+  label.append(el("span", "badge", `${KIND[m.kind]}${m.id}`));
+  label.append(el("span", "", seal.needed ? `${seal.needed}人の${unit}がそろうと公開` : "締め切りで公開"));
+  label.append(el("span", "", deadlineText(seal)));
+  const parts = [label];
+  if (poll) {
+    const ol = el("ol");
+    seal.options.forEach((o) => ol.append(el("li", "", o)));
+    parts.push(ol);
+  }
+  const names = answers.map((a) => a.author);
+  parts.push(el("div", "", `${unit}済み ${answers.length}${seal.needed ? " / " + seal.needed : ""}人` + (names.length ? `: ${names.join("、")}` : "")));
+  const error = el("p", "error");
+  error.setAttribute("role", "alert");
+  if (result) {
+    const link = el("a", "", "公開した結果を見る ↓");
+    link.addEventListener("click", () => go(m.room, result.id));
+    parts.push(link);
+  } else if (new Date(seal.deadline) <= new Date()) {
+    parts.push(el("div", "", "締め切りを過ぎました。まもなく公開します"));
+  } else {
+    const author = $("author").value.trim();
+    const mine = answers.some((a) => a.account === me.account && a.author === author);
+    if (mine) {
+      parts.push(el("div", "", `${author}として${unit}済みです。中身は公開まで伏せています`));
+    } else if (poll) {
+      const row = el("div", "row");
+      seal.options.forEach((o, i) => {
+        const b = el("button", "", `${i + 1}. ${o}`);
+        b.type = "button";
+        b.addEventListener("click", () => sealAction(b, error, `seals/${id}/vote`, { author: $("author").value.trim(), choice: i + 1, via: "human" }));
+        row.append(b);
+      });
+      parts.push(row);
+    } else {
+      const text = el("textarea");
+      text.rows = 2;
+      text.maxLength = 20000;
+      text.placeholder = "回答(公開まで誰にも見えません。後から直せません)";
+      text.setAttribute("aria-label", `封筒${id}への回答`);
+      text.value = drafts.get(id) ?? "";
+      text.addEventListener("input", () => drafts.set(id, text.value));
+      if (typing) queueMicrotask(() => text.focus());
+      const send = el("button", "primary", "伏せて回答する");
+      send.type = "button";
+      send.addEventListener("click", () => {
+        if (!text.value.trim()) { error.textContent = "回答を書いてください"; return; }
+        sealAction(send, error, `seals/${id}/answer`, { author: $("author").value.trim(), body: text.value, via: "human" });
+      });
+      parts.push(text, el("div", "row"));
+      parts.at(-1).append(send);
+    }
+    if (m.account === me.account) {
+      const close = el("button", "", "今すぐ締め切って公開する");
+      close.type = "button";
+      close.addEventListener("click", () => {
+        if (confirm(`${KIND[m.kind]}${id}を締め切り、届いた${answers.length}人分を公開しますか?`)) sealAction(close, error, `seals/${id}/close`, {});
+      });
+      const row = el("div", "row");
+      row.append(close);
+      parts.push(row);
+    }
+  }
+  parts.push(error);
+  card.replaceChildren(...parts);
+}
+
+async function sealAction(button, error, path, json) {
+  if ("author" in json && !json.author) { error.textContent = "下の欄に自分の名前を入れてください"; return; }
+  button.disabled = true;
+  error.textContent = "";
+  try {
+    const res = await api(path, { json });
+    if (res.posted === false || res.reason) throw new Error(res.reason);
+    drafts.delete(Number(path.split("/")[1]));
+    if (json.author) localStorage.setItem("author", json.author);
+  } catch (err) {
+    error.textContent = "送れませんでした: " + err.message;
+    button.disabled = false;
+  }
+}
+
+function resultCard(m) {
+  const r = m.result;
+  const parent = current.messages.get(m.ref);
+  const card = el("div", "card");
+  const label = el("div", "label");
+  const kind = r.tally ? "投票" : "封筒";
+  label.append(el("span", "badge", `${kind}${m.ref}の結果`));
+  const why = { all: "人数がそろいました", deadline: "締め切りになりました", early: "早めに締め切りました" }[r.reason] ?? r.reason;
+  label.append(el("span", "", why));
+  const link = el("a", "", "問いを見る ↑");
+  link.addEventListener("click", () => go(m.room, m.ref));
+  label.append(link);
+  card.append(label);
+  if (parent) card.append(el("div", "text", parent.body));
+  if (r.tally) {
+    const total = r.entries.length || 1;
+    const options = parent?.seal?.options ?? r.tally.map((_, i) => `選択肢${i + 1}`);
+    options.forEach((o, i) => {
+      const who = r.entries.filter((e) => e.choice === i + 1).map((e) => `${e.author}(${e.account})`);
+      const row = el("div", "entry");
+      row.append(el("div", "", `${i + 1}. ${o}: ${r.tally[i]}票`));
+      const bar = el("div", "bar");
+      bar.style.width = `${(r.tally[i] / total) * 100}%`;
+      row.append(bar);
+      if (who.length) row.append(el("div", "label", who.join("、")));
+      card.append(row);
+    });
+  } else if (!r.entries.length) {
+    card.append(el("div", "", "回答はありませんでした"));
+  } else {
+    for (const e of r.entries) {
+      const row = el("div", "entry");
+      const who = el("div", "label");
+      who.append(el("span", "who", e.author), el("span", "", VIA[e.via] ?? e.via), el("span", "", "アカウント: " + e.account));
+      row.append(who, el("div", "text", e.body));
+      card.append(row);
+    }
+  }
+  return card;
+}
+
+// 名前を変えると「回答済み」の判定が変わる。
+$("author").addEventListener("change", () => {
+  if (!current) return;
+  for (const m of current.messages.values()) if (m.seal) renderSeal(m.id);
+});
+
 function renderInfo() {
-  const names = new Set([...current.messages.values()].map((m) => m.author));
-  $("room-info").textContent = `${current.messages.size} / ${me.max_messages}件` + (names.size ? ` · 参加者: ${[...names].join("、")}` : "");
+  const counted = [...current.messages.values()].filter((m) => m.via !== "system");
+  const names = new Set(counted.map((m) => m.author));
+  $("room-info").textContent = `${counted.length} / ${me.max_messages}件` + (names.size ? ` · 参加者: ${[...names].join("、")}` : "");
 }
 
 const atBottom = () => { const l = $("log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 40; };
@@ -269,13 +442,32 @@ $("post-form").addEventListener("submit", async (e) => {
   const room = current.name;
   const author = $("author").value.trim();
   const body = $("body").value;
+  const kind = composeKind();
   $("post-error").textContent = "";
+  let path = "messages";
+  let json = { room, author, body, via: "human" };
+  const needed = Number($("needed").value) || 0;
+  const deadline_minutes = Number($("deadline").value);
+  if (kind === "envelope") {
+    path = "envelopes";
+    json = { room, author, question: body, answers: needed, deadline_minutes, via: "human" };
+  } else if (kind === "poll") {
+    path = "polls";
+    const options = $("options").value.split("\n").map((o) => o.trim()).filter(Boolean);
+    json = { room, author, question: body, options, voters: needed, deadline_minutes, via: "human" };
+  }
   button.disabled = true;
   try {
-    const res = await api("messages", { json: { room, author, body, via: "human" } });
+    const res = await api(path, { json });
     if (!res.posted) throw new Error(res.reason);
     localStorage.setItem("author", author);
     if ($("body").value === body) $("body").value = ""; // 送信中に書き足した分は消さない
+    if (kind !== "message") {
+      // 伏せた問いを続けて開いてしまわないよう、ふつうの発言に戻す。
+      $("options").value = "";
+      document.querySelector('input[name="kind"][value="message"]').checked = true;
+      showComposeKind();
+    }
     if (current?.name === room) toBottom();
   } catch (err) {
     $("post-error").textContent = "送信できませんでした: " + err.message;
@@ -283,6 +475,19 @@ $("post-form").addEventListener("submit", async (e) => {
     button.disabled = false;
   }
 });
+const composeKind = () => document.querySelector('input[name="kind"]:checked').value;
+function showComposeKind() {
+  const kind = composeKind();
+  $("seal-fields").hidden = kind === "message";
+  $("options").hidden = kind !== "poll";
+  $("needed").required = kind === "envelope";
+  $("needed").min = kind === "envelope" ? 2 : 1;
+  $("needed").max = kind === "envelope" ? 50 : 100;
+  $("needed-label").textContent = kind === "poll" ? "投票する人数(任意)" : "回答する人数";
+  $("body").placeholder = kind === "message" ? "発言(Ctrl+Enterで送信)" : `${kind === "poll" ? "投票" : "封筒"}の問い(Ctrl+Enterで送信)`;
+}
+document.querySelectorAll('input[name="kind"]').forEach((r) => r.addEventListener("change", showComposeKind));
+
 $("body").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
     e.preventDefault();
