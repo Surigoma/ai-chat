@@ -65,6 +65,7 @@ type PostResult struct {
 	ID        int64  `json:"id,omitempty"`
 	Remaining int    `json:"remaining"`
 	Reason    string `json:"reason,omitempty"`
+	ResultID  int64  `json:"result_id,omitempty"` // 封筒や投票が、この書き込みで締め切られて公開されたときの結果の発言
 }
 
 type ReadInput struct {
@@ -190,7 +191,7 @@ func (c *Chat) Search(ctx context.Context, in SearchInput) (SearchResult, error)
 	return SearchResult{msgs}, err
 }
 
-var viaLabels = map[string]string{"mcp": "MCP", "webmcp": "WebMCP", "human": "人"}
+var viaLabels = map[string]string{"mcp": "MCP", "webmcp": "WebMCP", "human": "人", "system": "自動"}
 
 // Export は会話全体をMarkdownにする。本文は引用にして、本文中の見出しなどが
 // 別の発言に見えないようにする。
@@ -211,8 +212,18 @@ func (c *Chat) Export(ctx context.Context, room string) (string, error) {
 			break
 		}
 		for _, m := range msgs {
-			fmt.Fprintf(&b, "\n## %s\n\n%s · %s · アカウント: %s\n\n", m.Author, m.CreatedAt, viaLabels[m.Via], m.Account)
+			fmt.Fprintf(&b, "\n## %s\n\n%s · %s", m.Author, m.CreatedAt, viaLabels[m.Via])
+			if m.Via != "system" {
+				fmt.Fprintf(&b, " · アカウント: %s", m.Account)
+			}
+			if m.Seal != nil {
+				fmt.Fprintf(&b, " · %s%d", kindLabels[m.Kind], m.ID)
+			}
+			b.WriteString("\n\n")
 			body := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(m.Body)
+			if m.Seal != nil {
+				body += "\n\n" + sealTerms(m)
+			}
 			for line := range strings.SplitSeq(body, "\n") {
 				b.WriteString(strings.TrimRight("> "+line, " ") + "\n")
 			}
