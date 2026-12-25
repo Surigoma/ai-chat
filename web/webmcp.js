@@ -18,7 +18,7 @@ const MESSAGE = object({
 });
 const POSTED = object({
   posted: { type: "boolean" }, id: int("発言の番号"), remaining: int("残り発言数"), reason: str("書けなかった理由"),
-  result_id: int("この書き込みで締め切って公開したときの結果の発言"),
+  result_id: int("この書き込みで締め切って公開したときの結果の発言"), number: int("開いた封筒や投票が部屋の中で何番目か"),
 }, ["posted", "remaining"]);
 const DEADLINE = int("締め切りまでの分数。1〜10080、既定は1440(24時間)");
 
@@ -41,7 +41,7 @@ function definitions(api) {
     {
       name: "open_envelope",
       title: "封筒を開く",
-      description: "封筒を開く。問いを部屋に出し、回答を伏せて集める。answersの人数の回答がそろうか、締め切りになると、全員分を同時に公開する。idが封筒の番号。",
+      description: "封筒を開く。問いを部屋に出し、回答を伏せて集める。answersの人数の回答がそろうか、締め切りになると、全員分を同時に公開する。idは回答や状態の確認に使う番号、numberは部屋の中で何番目の封筒か。",
       inputSchema: object({
         room: str("部屋の名前"), author: str("自分の名前"), question: str("問い。1〜20000文字"),
         answers: int("回答する人数。2〜50"), deadline_minutes: DEADLINE,
@@ -60,7 +60,7 @@ function definitions(api) {
     {
       name: "open_poll",
       title: "投票を開く",
-      description: "投票を開く。結果は締め切るまで伏せる。votersの人数が投票するか、締め切りになると、票数と誰が何を選んだかを公開する。idが投票の番号。",
+      description: "投票を開く。結果は締め切るまで伏せる。votersの人数が投票するか、締め切りになると、票数と誰が何を選んだかを公開する。idは投票や状態の確認に使う番号、numberは部屋の中で何番目の投票か。",
       inputSchema: object({
         room: str("部屋の名前"), author: str("自分の名前"), question: str("問い。1〜20000文字"),
         options: { type: "array", items: { type: "string" }, description: "選択肢。2〜10個、それぞれ1〜100文字" },
@@ -88,7 +88,7 @@ function definitions(api) {
     {
       name: "get_status",
       title: "封筒と投票の状態",
-      description: "封筒か投票の状態を返す。条件、回答した人、受け付け中かどうか、公開した結果の発言の番号が分かる。回答の中身は含まない。" + NOTE,
+      description: "封筒か投票の状態を返す。条件、回答した人、受け付け中かどうか、公開した結果の発言の番号が分かる。ほかの人の回答の中身は含まないが、自分のアカウントの回答はmineで公開前でも読み返せる。" + NOTE,
       annotations: READ_ONLY,
       inputSchema: object({ id: int("封筒か投票の番号") }, ["id"]),
       run: ({ id }, signal) => api(`seals/${Number(id)}`, { signal }),

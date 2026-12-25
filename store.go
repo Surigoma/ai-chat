@@ -175,14 +175,15 @@ func (s *Store) Insert(ctx context.Context, m Message, max int) (id int64, remai
 	return id, remaining, tx.Commit()
 }
 
-// insertTx は、上限を確かめてから発言を書く。サーバーが書く結果(via=system)は
-// 上限に数えず、上限に達した部屋にも書ける。
+// insertTx は、上限を確かめてから発言を書く。サーバーが書く結果(via=system)と
+// 封筒や投票への回答(kind=answer)は上限に数えず、上限に達した部屋にも書ける。
+// 回答の数は、封筒や投票ごとの上限で抑える。
 func insertTx(ctx context.Context, tx *sql.Tx, m Message, max int) (id int64, remaining int, err error) {
 	n, err := countTx(ctx, tx, m.Room)
 	if err != nil {
 		return 0, 0, err
 	}
-	if m.Via != "system" {
+	if counted(m) {
 		if n >= max {
 			return 0, 0, errRoomFull
 		}
@@ -214,9 +215,14 @@ func insertTx(ctx context.Context, tx *sql.Tx, m Message, max int) (id int64, re
 	return id, max - n, nil
 }
 
+// countedSQL は、部屋の上限に数える発言を選ぶ条件。counted と同じにする。
+const countedSQL = `(via <> 'system' AND kind <> 'answer')`
+
+func counted(m Message) bool { return m.Via != "system" && m.Kind != "answer" }
+
 // countTx は、部屋の上限に数える発言の数を返す。
 func countTx(ctx context.Context, tx *sql.Tx, room string) (n int, err error) {
-	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE room = ? AND via <> 'system'`, room).Scan(&n)
+	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE room = ? AND `+countedSQL, room).Scan(&n)
 	return n, err
 }
 
@@ -273,7 +279,7 @@ func (s *Store) LastID(ctx context.Context) (id int64, err error) {
 func (s *Store) Rooms(ctx context.Context) ([]Room, error) {
 	// SQLiteでは、MAX(id) と並べた created_at はその最大の行の値になる。
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT room, SUM(via <> 'system'), COUNT(DISTINCT CASE WHEN via <> 'system' THEN account || char(10) || author END), MAX(id) AS last, created_at
+		SELECT room, SUM`+countedSQL+`, COUNT(DISTINCT CASE WHEN via <> 'system' THEN account || char(10) || author END), MAX(id) AS last, created_at
 		FROM messages GROUP BY room ORDER BY last DESC`)
 	if err != nil {
 		return nil, err

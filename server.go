@@ -56,9 +56,13 @@ func (s *Server) Handler() http.Handler {
 	if err != nil {
 		panic(err)
 	}
+	files, err := newStaticFiles(static)
+	if err != nil {
+		panic(err)
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", s.mcpHandler())
-	mux.Handle("/", http.FileServerFS(static))
+	mux.Handle("/", files)
 	mux.HandleFunc("GET /AGENTS.md", func(w http.ResponseWriter, _ *http.Request) {
 		// text/markdownだと、ダウンロードになるブラウザがある。
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -402,13 +406,13 @@ func (s *Server) closeSeal(w http.ResponseWriter, r *http.Request, account strin
 	reply(w, r, out, err)
 }
 
-func (s *Server) sealStatus(w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) sealStatus(w http.ResponseWriter, r *http.Request, account string) {
 	id, err := sealID(r)
 	if err != nil {
 		reply(w, r, nil, err)
 		return
 	}
-	out, err := s.chat.Status(r.Context(), SealIDInput{ID: id})
+	out, err := s.chat.Status(r.Context(), account, SealIDInput{ID: id})
 	reply(w, r, out, err)
 }
 
