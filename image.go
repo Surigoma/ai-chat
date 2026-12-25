@@ -57,7 +57,7 @@ type ImageInfo struct {
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
 	Alt    string `json:"alt,omitempty"`
-	// Heavy が空でなければ、描くのが重めのSVG。画面では「タップして表示」になる。中身はその理由。
+	// Heavy が空でなければ、描くのが重めか、軽いと言い切れないSVG。画面では「タップして表示」になる。中身はその理由。
 	Heavy string `json:"heavy,omitempty"`
 }
 

@@ -15,13 +15,12 @@ import (
 // 小さなSVGでも、フィルターや参照を重ねると、見る人の画面を何十秒も止められる。発言は
 // 消せないので、部屋を開くたびに起きる。そこで、描く重さを見積もって3つに分ける。
 //
-//   - 軽い絵は、そのまま表示する。
-//   - 重めの絵と、重さを見積もれない書き方のある絵は「タップして表示」にし、押した人の画面でだけ描く。
+//   - 安全だと分かっている書き方(svgsimple.go)だけでできた軽い絵は、そのまま表示する。
+//   - ほかの絵は「タップして表示」にし、押した人の画面でだけ描く。
 //   - 重すぎる絵は、理由を付けて断る。
 //
 // 重さ1は、4コアのPCのブラウザ(GPUなし)でおよそ0.1ミリ秒。クラウドのブラウザで測った
-// 時間と、同じ描画の部品(Skia)で測った比から決めた。見積もりには漏れがありうるので、
-// 知らない書き方は軽いとみなさない。
+// 時間と、同じ描画の部品(Skia)で測った比から決めた。
 const (
 	maxSVGCost         = 15_000
 	maxAnimatedSVGCost = 8_000 // 動く絵は、同じ計算を1コマごとに繰り返す
@@ -91,11 +90,20 @@ func (c svgCost) String() string {
 type svgDrawing struct {
 	ready  bool // falseは計算中
 	cost   svgCost
+	full   svgCost // 絵の全面まで拡大されたときの重さ
 	shapes float64 // 描く図形の数。親に書いた塗りや点線は、中身の1つずつに効く
 	points float64 // 線の点の数。印(marker)は点ごとに描く
 	length float64 // 線の長さの合計。点線の数を求めるのに使う
 	box    svgBox  // 塗る範囲
 	text   bool    // 文字を含むか
+	defs   bool    // 印や模様など、ほかから参照して描くものを含むか
+	nest   float64 // フィルターの入れ子の段数
+}
+
+// add は、描く範囲の広さに合わせた重さと、全面に広がったときの重さを足す。
+func (d *svgDrawing) add(kind int, v, full float64) {
+	d.cost.add(kind, v)
+	d.full.add(kind, max(v, full))
 }
 
 // svgBox は、図形を囲む四角。分からなければ、絵の全面とみなす。
@@ -121,12 +129,17 @@ type svgWeigher struct {
 	css      map[string][]xml.Attr // 「#名前」「.名前」「要素名」、すべてに効くものは「*」
 	frames   []xml.Attr            // @keyframesの中の指定
 	side     float64               // 絵の範囲の長い方の辺
+	percent  float64               // 割合の指定が指しうる、一番大きい辺
 	font     float64               // 一番大きい文字の大きさ
 	margin   float64               // 線の太さで、図形より外へはみ出す幅
-	enlarged bool                  // 拡大する書き方があり、図形の大きさをそのまま信じられない
+	points   float64               // 線の点の数の合計
+	unsized  bool                  // 線の太さが分からず、図形の大きさを信じられない
 	animated bool
 	unknown  string // 重さを見積もれない書き方
 	checks   int
+	vars     map[string]bool // CSSの変数(--名前)が、いつも色か
+	preludes []cssPrelude    // <style>の { の前の文字
+	oddCSS   bool            // <style>の書き方が読めない
 	funcs    map[string]called
 	paths    map[string]measured // <style>のdは、同じ値がいくつもの要素に効く
 }
@@ -165,16 +178,20 @@ func (w *svgWeigher) path(d string) (points, length float64, box svgBox) {
 
 // weighSVG は、描く重さを見積もる。重すぎるなら誤りを、押すまで描かないほうがよければその理由を返す。
 func weighSVG(root *svgNode, side float64) (heavy string, err error) {
-	w := &svgWeigher{ids: map[string]*svgNode{}, css: map[string][]xml.Attr{}, paths: map[string]measured{}, funcs: map[string]called{}, side: side}
+	w := &svgWeigher{ids: map[string]*svgNode{}, css: map[string][]xml.Attr{}, paths: map[string]measured{}, funcs: map[string]called{}, vars: map[string]bool{}, side: side, percent: side}
 	if err := w.index(root); err != nil {
 		return "", err
 	}
 	w.spread(root, nil)
-	w.measure(root)
+	if err := w.measure(root); err != nil {
+		return "", err
+	}
 	d, err := w.weigh(root)
 	if err != nil {
 		return "", err
 	}
+	// セレクターを照らし合わせる手間。同じ要素に効く指定が多いほどかかる。
+	d.cost.add(costShape, float64(w.checks)/200)
 	limit, auto, kind := float64(maxSVGCost), float64(autoSVGCost), "SVG"
 	if w.animated {
 		limit, auto, kind = maxAnimatedSVGCost, autoAnimatedCost, "動くSVG"
@@ -183,9 +200,12 @@ func weighSVG(root *svgNode, side float64) (heavy string, err error) {
 	case total > limit:
 		return "", InputError(fmt.Sprintf("%sが重すぎて、見る人の画面が止まるおそれがあります(%s。上限%.0f)。内訳の多いものを減らしてください", kind, d.cost, limit))
 	case w.unknown != "":
-		return fmt.Sprintf("重さを見積もれない書き方(%s)があります", w.unknown), nil
+		return fmt.Sprintf("すぐに表示してよいと分かっている書き方のほかのもの(%s)があります", w.unknown), nil
 	case total > auto:
 		return fmt.Sprintf("%s。すぐに表示するのは、%sでは%.0fまで", d.cost, kind, auto), nil
+	}
+	if what := w.complicated(root); what != "" {
+		return fmt.Sprintf("すぐに表示してよいと分かっている書き方のほかのもの(%s)があります", what), nil
 	}
 	return "", nil
 }
@@ -204,6 +224,22 @@ func (w *svgWeigher) index(n *svgNode) error {
 			if w.ids[a.Value] == nil {
 				w.ids[a.Value] = n
 			}
+		case "d":
+			p, _, _ := w.path(a.Value)
+			w.points += p
+		case "points":
+			p, _, _ := measurePoints(a.Value)
+			w.points += p
+		case "style":
+			css, err := stripComments(a.Value)
+			if err != nil {
+				return err
+			}
+			for d := range strings.SplitSeq(css, ";") {
+				if name, value, ok := strings.Cut(d, ":"); ok {
+					w.noteVar(name, value)
+				}
+			}
 		case "viewBox": // 中の<svg>や<symbol>では、割合が指す大きさが変わる
 			p := pathReader{s: a.Value}
 			for {
@@ -211,7 +247,7 @@ func (w *svgWeigher) index(n *svgNode) error {
 				if !ok {
 					break
 				}
-				w.side = max(w.side, v)
+				w.percent = max(w.percent, v)
 			}
 		}
 	}
@@ -242,7 +278,7 @@ func isSVGAnimation(name string) bool {
 func (w *svgWeigher) spread(n, parent *svgNode) {
 	if isSVGAnimation(n.name) {
 		target := parent
-		var name string
+		var name, kind string
 		var values []string
 		for _, a := range n.attrs {
 			switch a.Name.Local {
@@ -252,6 +288,16 @@ func (w *svgWeigher) spread(n, parent *svgNode) {
 				name = strings.TrimSpace(a.Value)
 			case "values", "from", "to", "by":
 				values = append(values, strings.Split(a.Value, ";")...)
+			case "type":
+				kind = strings.TrimSpace(a.Value)
+			}
+		}
+		if target != nil && n.name == "animateMotion" {
+			target.extra = append(target.extra, svgAttr("transform", "translate(0)"))
+		}
+		if target != nil && n.name == "animateTransform" {
+			for _, v := range values {
+				target.extra = append(target.extra, svgAttr("transform", cmp.Or(kind, "translate")+"("+strings.TrimSpace(v)+")"))
 			}
 		}
 		if target != nil && n.name != "animateTransform" && name != "" {
@@ -270,20 +316,20 @@ func (w *svgWeigher) spread(n, parent *svgNode) {
 	}
 }
 
-// measure は、図形の大きさを見積もりに使えるかを確かめる。小さな図形は軽く数えるので、
-// 小さく書いて拡大する書き方があれば、大きさを信じない。
-func (w *svgWeigher) measure(root *svgNode) {
+// measure は、線の太さと文字の大きさの、一番大きいものを求める。どちらも親から
+// 受け継がれるので、絵の全体で1つにする。
+func (w *svgWeigher) measure(root *svgNode) error {
 	stroke, miter := 1.0, 4.0
 	w.font = 16
 	look := func(a xml.Attr) {
-		v := strings.ToLower(a.Value)
 		switch a.Name.Local {
 		case "stroke-width":
-			f, unit := splitUnit(v)
+			f, unit := splitUnit(strings.ToLower(a.Value))
 			stroke = max(stroke, f)
-			w.enlarged = w.enlarged || (unit != "" && unit != "px")
+			w.unsized = w.unsized || (unit != "" && unit != "px")
 		case "font-size", "font":
 			// emや%、largerは、入れ子にするといくらでも大きくなる。
+			v := strings.ToLower(a.Value)
 			f, unit := splitUnit(v)
 			if a.Name.Local == "font" {
 				unit = ""
@@ -297,14 +343,8 @@ func (w *svgWeigher) measure(root *svgNode) {
 			}
 			w.font = max(w.font, f)
 		case "stroke-miterlimit":
-			f, _ := splitUnit(v)
+			f, _ := splitUnit(a.Value)
 			miter = max(miter, f)
-		case "scale", "zoom", "perspective":
-			w.enlarged = w.enlarged || v != "none"
-		case "transform", "gradientTransform", "patternTransform":
-			w.enlarged = w.enlarged || enlarges(v)
-		case "type":
-			w.enlarged = w.enlarged || v == "scale" || strings.HasPrefix(v, "skew") // animateTransformの種類
 		}
 	}
 	for _, rules := range w.css {
@@ -315,30 +355,35 @@ func (w *svgWeigher) measure(root *svgNode) {
 	for _, a := range w.frames {
 		look(a)
 	}
-	var walk func(n *svgNode)
-	walk = func(n *svgNode) {
+	var walk func(n *svgNode) error
+	walk = func(n *svgNode) error {
 		for _, a := range n.attrs {
 			look(a)
 			if a.Name.Local == "style" {
-				for d := range strings.SplitSeq(cssComment.ReplaceAllString(a.Value, ""), ";") {
+				css, err := stripComments(a.Value)
+				if err != nil {
+					return err
+				}
+				for d := range strings.SplitSeq(css, ";") {
 					if name, value, ok := strings.Cut(d, ":"); ok {
 						look(svgAttr(strings.ToLower(strings.TrimSpace(name)), value))
 					}
 				}
-			}
-			if a.Name.Local == "viewBox" && n != root {
-				w.enlarged = true
 			}
 		}
 		for _, a := range n.extra {
 			look(a)
 		}
 		for _, c := range n.children {
-			walk(c)
+			if err := walk(c); err != nil {
+				return err
+			}
 		}
+		return nil
 	}
-	walk(root)
+	err := walk(root)
 	w.margin = stroke * miter / 2
+	return err
 }
 
 var (
@@ -380,7 +425,7 @@ func enlarges(v string) bool {
 
 // area は、塗る範囲が絵の全面に占める割合を返す。growは、元の大きさに対する倍率。
 func (w *svgWeigher) area(b svgBox, grow, extra float64) float64 {
-	if !b.sized || w.enlarged {
+	if !b.sized || w.unsized {
 		return 1
 	}
 	if b.x1 < b.x0 || b.y1 < b.y0 { // 何も描かない
@@ -422,6 +467,7 @@ var (
 		transform transform-origin transform-box rotate translate scale display visibility overflow enable-background
 		filter mask clip-path mix-blend-mode isolation marker marker-start marker-mid marker-end
 		cx cy r rx ry x y width height d will-change pointer-events cursor user-select
+		background background-color max-width max-height min-width min-height margin padding border-radius
 		animation animation-name animation-duration animation-delay animation-direction animation-fill-mode
 		animation-iteration-count animation-timing-function animation-play-state`)
 	// animatable は、動かしても重さの数え方が変わらない属性。
@@ -429,40 +475,52 @@ var (
 		gradientTransform patternTransform viewBox radius slope intercept rotate textLength azimuth elevation surfaceScale`)
 	svgShapes     = svgSet(`path rect circle ellipse line polyline polygon text tspan textPath`)
 	sized         = svgSet(`rect circle ellipse line`)     // 大きさの指定から線の長さを求める図形
+	svgReferred   = svgSet(`marker pattern mask clipPath`) // ほかの要素から参照して描く
+	svgPaints     = svgSet(`fill stroke color stop-color flood-color background background-color`)
+	svgSources    = svgSet(`SourceGraphic SourceAlpha BackgroundImage BackgroundAlpha FillPaint StrokePaint`)
 	svgContainers = svgSet(`svg g use symbol switch text`) // 半透明にすると、中身を別の画面に描いてから重ねる
 
 	svgPrimitiveCost = map[string]float64{
 		"feBlend": 20, "feColorMatrix": 20, "feComponentTransfer": 20, "feComposite": 20, "feDisplacementMap": 30,
-		"feFlood": 10, "feGaussianBlur": 40, "feDropShadow": 50, "feMerge": 10, "feMergeNode": 10, "feOffset": 10, "feTile": 20,
+		"feFlood": 10, "feGaussianBlur": 80, "feDropShadow": 90, "feMerge": 10, "feMergeNode": 10, "feOffset": 10, "feTile": 20,
 		"feDiffuseLighting": 40, "feSpecularLighting": 40,
 		"feTurbulence": 40, // numOctaves 1つごと
 	}
 
-	svgRef     = regexp.MustCompile(`(?i)url\(\s*["']?\s*#([^"')\s]+)`)
-	cssComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	cssMath    = regexp.MustCompile(`(?i)\b(calc|var|env|attr|min|max|clamp|if)\(`)
-	cssFunc    = regexp.MustCompile(`(?i)(blur|drop-shadow|brightness|contrast|grayscale|hue-rotate|invert|opacity|saturate|sepia)\(`)
-	cssUnit    = regexp.MustCompile(`(?i)\d(em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|in|pt|pc|q|%)\b`)
+	svgRef  = regexp.MustCompile(`(?i)url\(\s*["']?\s*#([^"')\s]+)`)
+	cssMath = regexp.MustCompile(`(?i)\b(calc|var|env|attr|min|max|clamp|if)\(`)
+	cssFunc = regexp.MustCompile(`(?i)(blur|drop-shadow|brightness|contrast|grayscale|hue-rotate|invert|opacity|saturate|sepia)\(`)
+	cssUnit = regexp.MustCompile(`(?i)\d(em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|in|pt|pc|q|%)\b`)
 )
 
 const (
+	nestCost    = 50
 	layerCost   = 10
 	paintCost   = 4   // グラデーションや模様で塗るときに足す
 	minArea     = .02 // 小さくても、フィルターや重なりには手間がかかる
-	cssFuncCost = 40
+	cssFuncCost = 80
 )
 
 // readCSS は<style>を読み、どの要素に効きうるかで分ける。子孫などの条件は見ずに、
 // 一番右の名前だけで決めるので、実際より広く効くとみなすことはあっても、狭くはならない。
 func (w *svgWeigher) readCSS(css string) error {
-	css = cssComment.ReplaceAllString(css, "")
+	css, err := stripComments(css)
+	if err != nil {
+		return err
+	}
 	var stack []string // 開いている { の前の文字
 	total := 0
 	start := 0
 	for i := range len(css) {
 		switch css[i] {
 		case '{':
-			stack = append(stack, strings.TrimSpace(css[start:i]))
+			prelude := strings.TrimSpace(css[start:i])
+			parent := ""
+			if len(stack) > 0 {
+				parent = stack[len(stack)-1]
+			}
+			w.preludes = append(w.preludes, cssPrelude{prelude, parent, len(stack)})
+			stack = append(stack, prelude)
 		case ';', '}':
 			name, value, ok := strings.Cut(css[start:i], ":")
 			if ok && len(stack) > 0 {
@@ -472,17 +530,64 @@ func (w *svgWeigher) readCSS(css string) error {
 				if total++; total > maxCSSDecls {
 					return InputError(fmt.Sprintf("SVGの<style>の指定は%d個までにしてください", maxCSSDecls))
 				}
+				w.noteVar(name, value)
 				w.addRule(stack, w.declare(name, value))
+			} else if strings.TrimSpace(css[start:i]) != "" {
+				w.oddCSS = true
 			}
-			if css[i] == '}' && len(stack) > 0 {
-				stack = stack[:len(stack)-1]
+			if css[i] == '}' {
+				if len(stack) == 0 {
+					w.oddCSS = true
+				} else {
+					stack = stack[:len(stack)-1]
+				}
 			}
 		default:
 			continue
 		}
 		start = i + 1
 	}
+	if len(stack) > 0 || strings.TrimSpace(css[start:]) != "" {
+		w.oddCSS = true
+	}
 	return nil
+}
+
+// stripComments は、CSSのコメントを除く。引用符とurl()の中ではコメントにならないので、
+// そこに書かれたものは、読み違えて重い指定を見落とさないよう断る。
+func stripComments(css string) (string, error) {
+	if !strings.Contains(css, "/*") {
+		return css, nil
+	}
+	var b strings.Builder
+	for i := 0; i < len(css); {
+		switch rest := css[i:]; {
+		case strings.HasPrefix(rest, "/*"):
+			end := strings.Index(rest[2:], "*/")
+			if end < 0 {
+				return b.String(), nil
+			}
+			i += end + 4
+		case rest[0] == '"' || rest[0] == '\'' || len(rest) > 4 && strings.EqualFold(rest[:4], "url(") && !strings.ContainsAny(strings.TrimSpace(rest[4:])[:1], `"'`):
+			open, end := 1, string(rest[0])
+			if rest[0] != '"' && rest[0] != '\'' {
+				open, end = 4, ")"
+			}
+			n := strings.Index(rest[open:], end)
+			if n < 0 {
+				n = len(rest) - open - len(end)
+			}
+			if strings.Contains(rest[:open+n], "/*") {
+				return "", InputError("SVGのCSSの引用符とurl()の中に「/*」は使えません")
+			}
+			b.WriteString(rest[:open+n+len(end)])
+			i += open + n + len(end)
+		default:
+			b.WriteByte(rest[0])
+			i++
+		}
+	}
+	return b.String(), nil
 }
 
 func (w *svgWeigher) addRule(stack []string, a xml.Attr) {
@@ -576,7 +681,11 @@ func (w *svgWeigher) declarations(n *svgNode) ([]xml.Attr, error) {
 				out = append(out, w.css["."+c]...)
 			}
 		case "style":
-			for d := range strings.SplitSeq(cssComment.ReplaceAllString(a.Value, ""), ";") {
+			css, err := stripComments(a.Value)
+			if err != nil {
+				return nil, err
+			}
+			for d := range strings.SplitSeq(css, ";") {
 				if name, value, ok := strings.Cut(d, ":"); ok {
 					out = append(out, w.declare(name, value))
 				}
@@ -613,20 +722,25 @@ func (w *svgWeigher) weigh(n *svgNode) (*svgDrawing, error) {
 	n.drawing = d
 	defer func() { d.ready = true }()
 	if n.name == "" { // 文字は1つずつ形を描く
-		chars := float64(len([]rune(strings.TrimSpace(n.text))))
+		text := strings.TrimSpace(n.text)
 		size := min(w.font/w.side, 1)
-		if w.enlarged {
-			size = 1
+		var chars, weight float64
+		for _, r := range text {
+			chars++
+			weight += runeCost(r)
 		}
-		d.cost.add(costShape, chars*(.05+size*size))
+		d.add(costShape, chars*.05+weight*size*size, chars*.05+weight)
 		d.box = svgBox{sized: chars == 0, placed: chars == 0, x0: math.Inf(1), y0: math.Inf(1), x1: math.Inf(-1), y1: math.Inf(-1)}
 		d.text = chars > 0
 		return d, nil
 	}
 	d.box = svgBox{sized: true, placed: true, x0: math.Inf(1), y0: math.Inf(1), x1: math.Inf(-1), y1: math.Inf(-1)}
-	d.cost.add(costShape, .1)
+	d.add(costShape, .1, .1)
 	if n.name == "style" || n.name == "title" || n.name == "desc" {
 		return d, nil
+	}
+	if isSVGAnimation(n.name) { // 1コマごとに値を求める
+		d.add(costShape, 1, 1)
 	}
 	for _, c := range n.children {
 		x, err := w.weigh(c)
@@ -635,6 +749,7 @@ func (w *svgWeigher) weigh(n *svgNode) (*svgDrawing, error) {
 		}
 		d.include(x)
 	}
+	d.defs = d.defs || svgReferred[n.name]
 	decls, err := w.declarations(n)
 	if err != nil {
 		return nil, err
@@ -648,23 +763,28 @@ func (w *svgWeigher) weigh(n *svgNode) (*svgDrawing, error) {
 	var dashes []string
 	size := map[string]float64{} // 図形の大きさ
 	at := map[string]float64{}   // 図形の位置
-	var points, length, pathLength float64
+	var length, pathLength float64
 	octaves, layers := 1.0, 0.0
-	moved := false // 位置が変わる
-	spill := 0.0   // フィルターの関数で、外へ広がる幅
+	moved := false    // 位置が変わる
+	enlarged := false // 拡大されて、中身の大きさをそのまま信じられない
+	spill := 0.0      // フィルターの関数で、外へ広がる幅
 	var funcs float64
 	var shape svgBox
+	stroke := func(points, l float64, b svgBox) { // 線を1本加える
+		length += l
+		shape.include(b, !shape.sized)
+		if svgShapes[n.name] {
+			d.points += points
+			d.add(costPoints, w.lineCost(points, l/w.side, l, b), w.lineCost(points, points, l, b))
+		}
+	}
 	for _, a := range decls {
 		name, value := a.Name.Local, a.Value
 		switch name {
 		case "d":
-			p, l, b := w.path(value)
-			points, length = points+p, length+l
-			shape.include(b, !shape.sized)
+			stroke(w.path(value))
 		case "points":
-			p, l, b := measurePoints(value)
-			points, length = points+p, length+l
-			shape.include(b, !shape.sized)
+			stroke(measurePoints(value))
 		case "cx", "cy", "x", "y":
 			if sized[n.name] && len(n.extra) > 0 {
 				moved = true
@@ -689,13 +809,21 @@ func (w *svgWeigher) weigh(n *svgNode) (*svgDrawing, error) {
 			dashes = append(dashes, value)
 		case "opacity":
 			if svgContainers[n.name] {
-				layers = 1
+				layers = max(layers, 1)
 			}
 		case "filter", "mask", "clip-path", "mix-blend-mode", "isolation":
 			if v := strings.ToLower(value); v != "none" && v != "normal" && v != "auto" {
-				layers = 1
+				layers = max(layers, 1)
 			}
-			d.cost.add(costPoints, float64(len(value))/100) // clip-pathには長い図形を直接書ける
+			// clip-pathには長い図形を、maskにはグラデーションをいくつも、直接書ける。
+			inline := float64(len(value)) / 12
+			if len(value) < 100 {
+				inline = 0
+			}
+			d.add(costPoints, inline, inline)
+			if name == "mask" {
+				layers = max(layers, 2*float64(strings.Count(value, "(")))
+			}
 			if name == "filter" {
 				funcs += float64(len(cssFunc.FindAllString(value, -1)) * cssFuncCost)
 				for _, s := range anyNumber.FindAllString(value, -1) {
@@ -706,8 +834,20 @@ func (w *svgWeigher) weigh(n *svgNode) (*svgDrawing, error) {
 					spill = math.Inf(1)
 				}
 			}
-		case "transform", "translate", "rotate":
+		case "transform", "gradientTransform", "patternTransform":
 			moved = true
+			enlarged = enlarged || enlarges(strings.ToLower(value))
+		case "scale", "zoom", "perspective":
+			moved = true
+			enlarged = enlarged || strings.TrimSpace(value) != "none"
+		case "translate", "rotate":
+			moved = true
+		case "viewBox": // 印の中身は、もともと全面の大きさとみなす
+			enlarged = enlarged || n.name != "marker"
+		case "maskContentUnits", "clipPathUnits", "patternContentUnits", "primitiveUnits":
+			enlarged = enlarged || strings.TrimSpace(value) != "userSpaceOnUse"
+		case "animation", "animation-name":
+			d.add(costShape, 1, 1)
 		case "href":
 			if x := w.find(strings.TrimSpace(value)); x != nil && !isSVGAnimation(n.name) {
 				v, err := w.weigh(x)
@@ -718,9 +858,9 @@ func (w *svgWeigher) weigh(n *svgNode) (*svgDrawing, error) {
 				moved = true
 			}
 		}
-		if strings.Contains(value, "(") {
+		if strings.Contains(value, "(") && !strings.HasPrefix(name, "--") {
 			formula, ids := w.calls(value)
-			if formula {
+			if formula && !(svgPaints[name] && w.colorVars(value)) {
 				if name == "stroke-dasharray" {
 					return nil, errDash
 				}
@@ -748,18 +888,15 @@ func (w *svgWeigher) weigh(n *svgNode) (*svgDrawing, error) {
 			length = size["x1"] + size["x2"] + size["y1"] + size["y2"]
 			shape = svgBox{0, 0, max(size["x1"], size["x2"]), max(size["y1"], size["y2"]), true, false}
 		}
-		// 点の数は、交わる線が多いほど急に重くなるので、2乗でも効かせる。
-		d.cost.add(costPoints, points/10+points*points/60_000)
 		if pathLength > 0 { // 点線は、線の長さをこの値とみなして刻まれる
 			length = pathLength
 		}
-		d.points += points
 		d.length += length
 		d.box.include(shape, false)
 		if n.name == "text" || n.name == "tspan" || n.name == "textPath" {
 			d.box = svgBox{}
 		}
-		d.cost.add(costShape, w.area(d.box, 1, 0))
+		d.add(costShape, w.area(d.box, 1, 0), 1)
 	}
 	if moved {
 		d.box.placed = false
@@ -776,42 +913,135 @@ func (w *svgWeigher) weigh(n *svgNode) (*svgDrawing, error) {
 		if count > 0 && d.text {
 			w.doubt("文字の点線")
 		}
-		d.cost.add(costDash, count/10)
+		if count > 0 && d.defs { // 印や模様の中身にも受け継がれ、その数だけ描かれる
+			w.doubt("印や模様の外側に書いた点線")
+			count *= max(w.points, 1)
+		}
+		d.add(costDash, count/10, count/10)
 	}
 	area := max(w.area(d.box, 1, 0), minArea)
-	d.cost.add(costLayer, layers*layerCost*area)
+	d.add(costLayer, layers*layerCost*area, layers*layerCost)
+	filters := 0.0
 	if funcs > 0 {
-		d.cost.add(costFilter, funcs*max(w.area(d.box, 1, spill), minArea))
+		filters++
+		d.add(costFilter, funcs*max(w.area(d.box, 1, spill), minArea), funcs)
 	}
-	d.cost.add(costFilter, svgPrimitiveCost[n.name]*octaves)
+	primitive := svgPrimitiveCost[n.name] * octaves
+	d.add(costFilter, primitive, primitive)
+	if n.name == "filter" {
+		repeats := w.filterRepeats(n)
+		d.add(costFilter, repeats, repeats)
+	}
 	for _, r := range refs {
 		x, err := w.weigh(r.node)
 		if err != nil {
 			return nil, err
 		}
-		// 印や模様の中身は拡大されることがあるので、図形を全面の大きさとみなして数え直す。
-		cost, times, kind := x.cost.total()+x.shapes, 1.0, costPaint
+		d.nest = max(d.nest, x.nest)
+		times, kind := 1.0, costPaint
+		cost, full := x.full.total(), x.full.total()
 		switch {
+		case r.attr == "marker-start" || r.attr == "marker-end":
+			times = max(d.shapes, 1)
 		case strings.HasPrefix(r.attr, "marker"):
 			times = max(d.points, 1)
 		case r.attr == "fill" || r.attr == "stroke":
-			cost, times = cost+paintCost*area, max(d.shapes, 1)
+			cost, full, times = cost+paintCost*area, full+paintCost, max(d.shapes, 1)
 		case r.attr == "filter":
+			filters++
 			cost, kind = x.cost.total()*max(w.area(d.box, r.node.filterGrow(), 0), minArea), costFilter
 		case r.attr == "mask" || r.attr == "clip-path":
-			kind = costLayer
+			cost, kind = x.cost.total(), costLayer
 		}
-		d.cost.add(kind, cost*times)
+		d.add(kind, cost*times, full*times)
+	}
+	if filters > 0 { // 入れ子のフィルターは、段数より急に重くなる
+		extra := nestCost * (math.Pow(d.nest+filters, 2.4) - math.Pow(max(d.nest, 1), 2.4))
+		d.nest += filters
+		d.add(costFilter, extra*area, extra)
+	}
+	if enlarged {
+		d.cost = d.full
+		d.box = svgBox{}
 	}
 	return d, nil
 }
 
+// runeCost は、文字1つを全面の大きさで描く重さを返す。絵文字は、色の付いた絵として描かれる。
+func runeCost(r rune) float64 {
+	if r >= 0x1f000 || (r >= 0x2300 && r < 0x2c00 && !(r >= 0x2500 && r < 0x2600)) {
+		return 35
+	}
+	return 1
+}
+
+// lineCost は、折れ線1本の重さを返す。spanは、線の長さが絵の一辺の何倍か。
+// 塗る手間は長さに比例し、線どうしが何度も交わると、その数だけ増える。
+func (w *svgWeigher) lineCost(points, span, length float64, b svgBox) float64 {
+	if points == 0 {
+		return 0
+	}
+	// ばらばらに引いた線が交わる数の見込み。曲がりの少ない輪郭や折れ線グラフでは、ほとんど0になる。
+	cross := points * points
+	if area := (b.x1 - b.x0) * (b.y1 - b.y0); area > 0 {
+		cross = min(cross, length*length/(math.Pi*area))
+	}
+	return points/10 + 1.2*span + cross/4000
+}
+
+// filterRepeats は、フィルターの部品が同じ結果を何度も使うとき、描き直しで増える重さを返す。
+// ブラウザは途中の結果を使い回さないことがあり、2回ずつ使う部品を並べると、段数だけ倍になる。
+func (w *svgWeigher) filterRepeats(n *svgNode) float64 {
+	results := map[string]float64{}
+	var last, sum float64
+	for _, c := range n.children {
+		if !strings.HasPrefix(c.name, "fe") || c.drawing == nil {
+			continue
+		}
+		own := c.drawing.cost.total()
+		sum += own
+		inputs := []*svgNode{c}
+		if c.name == "feMerge" {
+			inputs = c.children
+		}
+		total := own
+		for _, in := range inputs {
+			if in.name == "" {
+				continue
+			}
+			names := map[string]string{"in": ""} // 書かなければ、すぐ前の結果を使う
+			for _, a := range in.attrs {
+				if a.Name.Local == "in" || a.Name.Local == "in2" {
+					names[a.Name.Local] = a.Value
+				}
+			}
+			for _, name := range names {
+				x, ok := results[name]
+				if !ok && !svgSources[name] {
+					x = last
+				}
+				total += x
+			}
+		}
+		last = min(total, costMost)
+		for _, a := range c.attrs {
+			if a.Name.Local == "result" {
+				results[a.Value] = last
+			}
+		}
+	}
+	return max(last-sum, 0)
+}
+
 func (d *svgDrawing) include(x *svgDrawing) {
 	d.cost.merge(x.cost)
+	d.full.merge(x.full)
 	d.shapes = min(d.shapes+x.shapes, costMost)
 	d.points = min(d.points+x.points, costMost)
 	d.length = min(d.length+x.length, 1e30)
 	d.text = d.text || x.text
+	d.defs = d.defs || x.defs
+	d.nest = max(d.nest, x.nest)
 	d.box.include(x.box, false)
 }
 
@@ -863,7 +1093,7 @@ func (w *svgWeigher) size(name, s string) float64 {
 	case "", "px":
 		return v
 	case "%":
-		return v / 100 * w.side
+		return v / 100 * w.percent
 	}
 	w.doubt(name + "の単位")
 	return v

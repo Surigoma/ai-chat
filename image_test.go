@@ -373,7 +373,7 @@ func TestCleanSVG(t *testing.T) {
 	// 描画ソフトが付けるもの、宣言、コメントは外して受け取る。
 	out, info, err := cleanSVG(`<?xml version="1.0"?><!DOCTYPE svg><!-- x --><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
 		xmlns:inkscape="http://www.inkscape.org/" width="100px" height="50" inkscape:version="1"><metadata><x>秘密の作者名</x></metadata>
-		<inkscape:view a="1"/><style>.a{fill:red}</style><g id="k"><path class="a" d="M0 0L5 5"/></g><use xlink:href="#k"/><animate attributeName="opacity" values="0;1"/></svg>`)
+		<inkscape:view a="1"/><style>.a{fill:red}</style><g id="k"><path class="a" d="M0 0L5 5"/></g><use xlink:href="#k"/><g><animate attributeName="opacity" values="0;1"/></g></svg>`)
 	if err != nil || info.width != 1024 || info.height != 512 || info.heavy != "" {
 		t.Fatalf("%+v %v\n%s", info, err, out)
 	}

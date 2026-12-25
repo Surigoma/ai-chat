@@ -31,6 +31,28 @@ func zigzag(n int, side float64) string {
 	return b.String()
 }
 
+// wander は、海岸線のように、少しずつ進む線を描くパス。
+func wander(n int, step float64) string {
+	r := rand.New(rand.NewPCG(1, 2))
+	var b strings.Builder
+	x, y := 500.0, 500.0
+	b.WriteString("M500 500")
+	for range n {
+		x = min(max(x+(r.Float64()*2-1)*step, 0), 1000)
+		y = min(max(y+(r.Float64()*2-1)*step, 0), 1000)
+		fmt.Fprintf(&b, "L%.1f %.1f", x, y)
+	}
+	return b.String()
+}
+
+// flowchart は、影つきの箱を矢印でつないだ図。AIがよく描く形。
+func flowchart(n int) string {
+	return `<style>:root{--main:#36c;--line:#789} .box{fill:#fff;stroke:var(--main);stroke-width:2} .box:hover{fill:#eef} .label{font:14px sans-serif;text-anchor:middle} @media (prefers-color-scheme: dark){.box{fill:#223}}</style>
+		<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker>
+		<filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="2" dy="3" stdDeviation="3" flood-color="#000" flood-opacity=".25"/></filter></defs>` +
+		repeat(n, `<g transform="translate(%,%)"><rect class="box" width="120" height="40" rx="8" filter="url(#shadow)"/><text class="label" x="60" y="25">手順%</text></g><path d="M0 %H90V200" fill="none" stroke="var(--line)" marker-end="url(#arrow)"/>`)
+}
+
 const (
 	shadowFilter = `<filter id="f"><feGaussianBlur in="SourceAlpha" stdDeviation="4"/><feOffset dx="2" dy="2" result="b"/><feComponentTransfer><feFuncA type="linear" slope="0.4"/></feComponentTransfer><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
 	glowFilter   = `<filter id="f"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
@@ -56,7 +78,7 @@ var svgCases = map[string][]struct{ name, body string }{
 		{"影を<style>に書く", `<style>.card { filter: drop-shadow(0 2px 3px #000); }</style>` + repeat(20, `<g class="card"><rect width="9" height="9"/></g>`)},
 		{"紙の質感と400個の図形", paperFilter + `<rect width="1000" height="1000" filter="url(#f)"/>` + repeat(400, curve)},
 		{"描画ソフトの800本の線", repeat(800, curve)},
-		{"海岸線を1本で5,000点", `<path fill="#9c9" d="` + zigzag(5000, 90) + `"/>`},
+		{"海岸線を1本で5,000点", `<path fill="#9c9" d="` + wander(5000, 20) + `"/>`},
 		{"模様で塗った60個の図形", `<pattern id="p" width="9" height="9"><circle r="2"/><circle r="3"/><path d="M0 0L9 9"/></pattern>` + repeat(60, `<rect width="9" height="9" fill="url(#p)"/>`)},
 		{"グラデーションをまとめて指定した木", `<linearGradient id="g"><stop offset="0"/><stop offset=".5"/><stop offset="1"/></linearGradient><g fill="url(#g)">` + repeat(300, `<circle r="%"/>`) + `</g>`},
 		{"葉を500枚くり返す", `<g id="l"><path d="M0 0L5 5"/><path d="M1 1"/></g>` + repeat(500, `<use href="#l" x="%"/>`)},
@@ -70,15 +92,53 @@ var svgCases = map[string][]struct{ name, body string }{
 		{"線が描かれていく絵", `<path d="M0 0L900 900" stroke-dasharray="1300" stroke-dashoffset="1300"><animate attributeName="stroke-dashoffset" to="0" dur="2s"/></path>`},
 		{"線の長さをそろえた点線", ring + `pathLength="100" stroke-dasharray="1 1"/>`},
 		{"描画ソフトのstyle", `<path style="font-size:12px;fill:#fff;stroke:none;-inkscape-stroke:none;font-family:&quot;Noto Sans&quot;" d="M0 0L5 5"/>`},
+		{"影つきの箱と矢印のフローチャート", flowchart(60)},
+		{"記号を1つ使った5,000マスのヒートマップ", `<symbol id="s" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></symbol><use href="#s" width="20" height="20"/>` + repeat(5000, `<rect x="1" y="2" width="10" height="10" fill="#36c"/>`)},
+		{"2万点を400本に分けた地図", repeat(400, `<path fill="#9c9" stroke="#363" d="`+wander(50, 3)+`"/>`)},
+		{"折れ線グラフ", `<polyline fill="none" stroke="#c33" stroke-width="2" points="` + strings.NewReplacer("M", "", "L", " ").Replace(wander(300, 40)) + `"/>`},
+		{"グラフの描画ソフトの印", `<g id="figure_1"><g id="line_1"><defs><path id="m1" d="M0 3C1 3 2 2 3 0" style="stroke: #1f77b4"/></defs><g clip-path="url(#c1)">` + repeat(200, `<use xlink:href="#m1" x="%" y="%" style="fill: #1f77b4; stroke: #1f77b4"/>`) + `</g></g></g><defs><clipPath id="c1"><rect width="900" height="900"/></clipPath></defs>`},
+		{"描画ソフトのグラデーション", `<defs><linearGradient id="a"><stop offset="0" style="stop-color:#f00;stop-opacity:1"/></linearGradient><linearGradient id="b" xlink:href="#a" gradientUnits="userSpaceOnUse" x1="0" x2="9" gradientTransform="matrix(1 0 0 1 2 3)"/></defs>` + repeat(50, `<path style="opacity:1;fill:url(#b);fill-rule:evenodd;stroke-dasharray:none;stroke-width:0.26458332px" d="m 10,20 c 1,2 3,4 5,6 z"/>`)},
+		{"月をマスクで欠けさせる", `<mask id="m"><rect width="100%" height="100%" fill="white"/><circle cx="450" cy="400" r="200" fill="black"/></mask><circle cx="500" cy="500" r="200" fill="gold" mask="url(#m)"/>`},
+		{"走る車", `<g><animateTransform attributeName="transform" type="translate" values="0 0;300 0;0 0" dur="6s" repeatCount="indefinite"/><rect width="200" height="60" rx="12"/><circle cx="40" cy="60" r="20"/><circle cx="160" cy="60" r="20"/></g>`},
+		{"回る歯車", `<style>@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}} .gear{animation:spin 4s linear infinite;transform-origin:center;transform-box:fill-box}</style><path class="gear" d="M10 10H90V90H10Z"/>`},
 	},
 	"タップして表示": {
+		// 名前だけの条件のほかは、照らし合わせるだけで画面が止まることがある
+		{":nth-last-child(… of …)", `<style>` + repeat(100, `circle:nth-last-child(2n+1 of g ~ circle){fill:red}`) + `</style><g/>` + repeat(3900, `<circle r="1"/>`)},
+		{":has()", `<style>` + repeat(40, `c%,g:has(~g ~g ~g .q%){fill:red}`) + `</style>` + repeat(4900, `<g><g/></g>`)},
+		{":has()を1つだけ", `<style>g:has(path){fill:red}</style><g><path d="M0 0L9 9"/></g>`},
+		{"兄弟をたどる条件", `<style>circle ~ circle{fill:red}</style>` + repeat(500, `<circle r="1"/>`)},
+		{":not()", `<style>circle:not(.a){fill:red}</style><circle r="1"/>`},
+		{"属性の条件", `<style>[r="1"]{fill:red}</style><circle r="1"/>`},
+		{"深い条件", `<style>g g g g circle{fill:red}</style><circle r="1"/>`},
+		{"指定の入れ子", `<style>g{fill:red;circle{fill:blue}}</style><circle r="1"/>`},
+		{"@supports", `<style>@supports (fill:red){circle{fill:red}}</style><circle r="1"/>`},
+		{"閉じていない<style>", `<style>circle{fill:red</style><circle r="1"/>`},
+		{"maskに書いたグラデーション", repeat(100, `<rect width="99" height="99" mask="linear-gradient(#000,#0000)"/>`)},
+		{"印の外側に書いた点線", `<g stroke-dasharray="4"><marker id="m"><circle r="30"/></marker></g><path marker-mid="url(#m)" d="M0 0` + strings.Repeat("L1 1", 280) + `"/>`},
+		{"親に書いた点線", `<g stroke-dasharray="4"><path d="M0 0L9 9"/></g>`},
+		{"大きさを割合で書くマスク", glowFilter + `<mask id="m" maskContentUnits="objectBoundingBox">` + repeat(20, `<rect width="1" height="1" filter="url(#f)"/>`) + `</mask><rect width="900" height="900" mask="url(#m)"/>`},
+		{"viewBoxを変える", glowFilter + `<set attributeName="viewBox" to="0 0 1 1"/>` + repeat(20, `<rect width="1" height="1" filter="url(#f)"/>`)},
+		{"フィルターの入れ子", glowFilter + strings.Repeat(`<g filter="url(#f)">`, 4) + `<circle r="9"/>` + strings.Repeat(`</g>`, 4)},
+		{"useをはさんだフィルターの入れ子", glowFilter + `<g id="a" filter="url(#f)"><circle r="9"/></g><use href="#a" filter="url(#f)"/>`},
+		{"clip-pathに書いた図形", `<rect width="900" height="900" clip-path="polygon(0 0, 9px 0, 9px 9px)"/>`},
+		{"自分で交わる1万点の線", `<path fill="#abc" stroke="#000" d="` + zigzag(8000, 1000) + `"/>`},
+		{"大きな絵文字を100字", `<text font-size="999">` + repeat(100, "😀") + `</text>`},
+		{"とても長い文章", `<text font-size="9">` + repeat(3000, "字") + `</text>`},
+		{"切り取って広げる", `<rect width="9" height="9"/><svg preserveAspectRatio="xMidYMid slice" viewBox="0 0 1 9"><rect width="1" height="9"/></svg>`},
+		{"変数に模様を入れる", `<pattern id="p" width="9" height="9"><circle r="2"/></pattern><style>:root{--c:url(#p)} circle{fill:var(--c)}</style><circle r="9"/>`},
+		{"模様の中の模様", `<pattern id="p" width="9" height="9"><rect width="9" height="9" fill="url(#q)"/></pattern><pattern id="q" width="3" height="3"><circle r="1"/></pattern><circle r="9" fill="url(#p)"/>`},
+		{"曲線に沿った文字", `<path id="c" d="M0 0L900 900"/><text><textPath href="#c">こんにちは</textPath></text>`},
+		{"ゆらぎのフィルター", `<filter id="f"><feTurbulence baseFrequency=".02"/><feDisplacementMap in="SourceGraphic" scale="9"/></filter><rect width="99" height="99" filter="url(#f)"/>`},
+		{"動きを次々につなぐ", `<circle r="9"><animate id="a" attributeName="r" to="1" begin="0s;b.end+.001s" dur=".001s"/><animate id="b" attributeName="r" to="2" begin="a.end" dur=".001s"/></circle>`},
+		{"知らない属性", `<rect width="9" height="9" foo="1"/>`},
 		{"大きな影つきのカード60枚", shadowFilter + repeat(60, `<g filter="url(#f)"><rect width="900" height="600"/></g>`)},
 		{"画面いっぱいの文字を4,000字重ねる", `<text font-size="1000" letter-spacing="-1000">` + repeat(4000, "■") + `</text>`},
 		{"文字を親のemで大きくする", `<g style="font-size:99em"><text>` + repeat(4000, "■") + `</text></g>`},
 		{"全面の四角を4,000枚", repeat(4000, `<rect width="1000" height="1000"/>`)},
 		{"拡大した細かい絵", `<g transform="scale(1.5)">` + repeat(3500, `<path d="M0 0L10 10"/>`) + `</g>`},
 		{"3,500本の地図に点滅を1つ", repeat(3500, `<path d="M0 0L10 10" stroke="#333"/>`) + `<circle r="5"><animate attributeName="opacity" values="1;0" dur="1s"/></circle>`},
-		{"点の多い線1本", `<path fill="none" stroke="#000" stroke-width="9" d="` + zigzag(20000, 1000) + `"/>`},
+		{"点の多い線1本", `<path fill="none" stroke="#000" stroke-width="9" d="` + zigzag(10000, 1000) + `"/>`},
 		{"知らないCSS", `<g style="text-shadow: 0 0 9px red"><text>x</text></g>`},
 		{"<style>の知らないCSS", `<style>text{text-shadow:0 0 9px red}</style><text>x</text>`},
 		{"計算式", `<style>:root{--r:9px} circle{r:var(--r)}</style><circle/>`},
@@ -87,6 +147,16 @@ var svgCases = map[string][]struct{ name, body string }{
 		{"知らないものを動かす", `<rect><animate attributeName="x-foo" to="1"/></rect>`},
 	},
 	"断る": {
+		{"maskにグラデーションを1万個", repeat(1000, `<rect width="999" height="999" mask="linear-gradient(#000,#0000)"/>`)},
+		{"印の点線を1,150回", `<g stroke-dasharray=".5"><marker id="m">` + repeat(8, `<circle r="300"/>`) + `</marker></g><path marker-mid="url(#m)" d="M0 0` + strings.Repeat("L1 1", 1150) + `"/>`},
+		{"マスクの中のぼかしを656個", glowFilter + `<mask id="m" maskContentUnits="objectBoundingBox">` + repeat(656, `<rect width="1" height="1" filter="url(#f)"/>`) + `</mask><rect width="900" height="900" mask="url(#m)"/>`},
+		{"模様の中のぼかしを656個", glowFilter + `<pattern id="m" width="1" height="1" patternContentUnits="objectBoundingBox">` + repeat(656, `<rect width="1" height="1" filter="url(#f)"/>`) + `</pattern><rect width="900" height="900" fill="url(#m)"/>`},
+		{"viewBoxを変えてぼかしを216個", glowFilter + `<set attributeName="viewBox" to="0 0 1 1"/>` + repeat(216, `<rect width="1" height="1" filter="url(#f)"/>`)},
+		{"フィルターの入れ子を58段", glowFilter + strings.Repeat(`<g filter="url(#f)">`, 58) + `<rect width="900" height="900"/>` + strings.Repeat(`</g>`, 58)},
+		{"clip-pathに3万点の図形", `<rect width="900" height="900" clip-path="path(evenodd,'` + zigzag(30000, 1000) + `')"/>`},
+		{"自分で交わる2万点の線", `<path stroke="#000" d="` + zigzag(20000, 1000) + `"/>`},
+		{"大きな絵文字を2,816字", `<text font-size="999">` + repeat(2816, "😀") + `</text>`},
+		{"同じ結果を2回ずつ使うフィルター", `<filter id="f"><feGaussianBlur stdDeviation="2" result="a"/>` + repeat(20, `<feMerge result="a"><feMergeNode in="a"/><feMergeNode in="a"/></feMerge>`) + `</filter><circle r="99" filter="url(#f)"/>`},
 		// クラウドのブラウザで画面が止まったもの
 		{"pathLengthと点線をuseで1,424回", ring + `pathLength="900000" stroke-dasharray="1 1"/>` + repeat(1423, `<use href="#l"/>`)},
 		{"pathLengthと点線1個", ring + `pathLength="900000" stroke-dasharray="1"/>`},
@@ -157,6 +227,32 @@ func TestSVGCost(t *testing.T) {
 			t.Logf("%s %s %s", want, c.name, why)
 			if out != "" && err == nil {
 				os.WriteFile(filepath.Join(out, fmt.Sprintf("%s_%02d_%s.svg", want, i, strings.ReplaceAll(c.name, "/", ""))), b, 0o644)
+			}
+		}
+	}
+}
+
+func TestSVGStyleComments(t *testing.T) {
+	for in, want := range map[string]string{
+		"a/* x */b":                  "ab",
+		`a{b:"c"}/* " */d`:           `a{b:"c"}d`,
+		`fill:url(#a) /* ( */;x:y`:   `fill:url(#a) ;x:y`,
+		`fill:url("#a") /* x */;x:y`: `fill:url("#a") ;x:y`,
+		"a /* 終わらない":                 "a ",
+		"fill:url(":                  "fill:url(",
+		`"`:                          `"`,
+		"/**/":                       "",
+		"/*/ a */b":                  "b",
+	} {
+		if got, err := stripComments(in); err != nil || got != want {
+			t.Errorf("%q: %q %v、%q のはず", in, got, err, want)
+		}
+	}
+	// コメントに見えて、ブラウザではコメントにならないもの。中の指定を見落とさない。
+	for _, css := range []string{`fill:url(#a/*);stroke-dasharray:.005;x:url(*/b)`, `x:"/*";stroke-dasharray:.005;y:"*/"`, `x:url("a)/*b");stroke-dasharray:.005;y:"*/"`} {
+		for _, body := range []string{`<style>circle{` + css + `}</style>` + ring + `/>`, ring + `style='` + css + `'/>`} {
+			if _, _, err := cleanSVG(svgCase(body)); err == nil {
+				t.Errorf("%s: 断るはず", body)
 			}
 		}
 	}
