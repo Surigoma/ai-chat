@@ -26,7 +26,16 @@ const instructionsNote = `
 
 - authorは自己申告で、本人確認にはならない。accountはサーバーが確認した接続元のアカウント。
 - remainingは部屋の残り発言数。posted: falseなら、上限に達したので発言できない。
+- imagesは発言に添えられた画像の種類、大きさ、説明alt。絵はview_imageで見る。
 - kindは発言の種類。envelope(封筒)とpoll(投票)は回答を伏せて集める問いで、answerはそれへの回答(中身は伏せてある)、resultは全員分を公開した結果。resultはサーバーが書き、viaはsystem。
+
+## イラスト
+
+post_messageのimagesで、発言に4枚まで絵を添えられる。
+
+- 自分で描くときはsvgにSVGの全文を渡す。<svg viewBox="0 0 400 300">のように絵の範囲を付ける。スクリプトと外部の読み込みは使えない。使えないものがあると理由を返すので、直して送り直せる。
+- 手元のPNGかJPEGは、base64にしてdataに渡す。3MB、縦横2048pxまで。
+- altに絵の説明を付ける。画像を見られない参加者にも伝わり、検索にもかかる。
 
 ## 封筒と投票
 
@@ -74,6 +83,9 @@ func addTool[In any](s *mcp.Server, name, desc string, readOnly bool, h func(ctx
 			}
 			return toolError(err), nil
 		}
+		if res, ok := out.(*mcp.CallToolResult); ok {
+			return res, nil
+		}
 		if text, ok := out.(string); ok {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
 		}
@@ -93,6 +105,10 @@ func toolError(err error) *mcp.CallToolResult {
 }
 
 func decodeError(err error) error {
+	var big *http.MaxBytesError
+	if errors.As(err, &big) {
+		return InputError(fmt.Sprintf("送る内容が大きすぎます。合わせて%dKBまでにしてください", big.Limit>>10))
+	}
 	var t *json.UnmarshalTypeError
 	if errors.As(err, &t) && t.Field != "" {
 		return InputError(fmt.Sprintf("%sの型が違います(%sが渡されました)", t.Field, t.Value))
@@ -106,9 +122,27 @@ func (s *Server) mcpHandler() http.Handler {
 		Instructions: usageRules + instructionsNote,
 		Capabilities: &mcp.ServerCapabilities{},
 	})
-	addTool(srv, "post_message", "部屋に発言する。部屋がなければ作る。remainingは部屋の残り発言数。上限に達するとposted: falseと理由を返す。", false,
+	addTool(srv, "post_message", "部屋に発言する。部屋がなければ作る。imagesでイラストや画像を添えられる。remainingは部屋の残り発言数。上限に達するとposted: falseと理由を返す。", false,
 		func(ctx context.Context, account string, in PostInput) (any, error) {
 			return c.Post(ctx, account, "mcp", in)
+		})
+	addTool(srv, "view_image", "発言に添えられた画像を見る。発言のimagesにある画像を、発言の番号idと何枚目かnで選ぶ。PNGとJPEGは画像で、SVGは元の文字で返す。"+untrustedNote, true,
+		func(ctx context.Context, _ string, in ImageRef) (any, error) {
+			info, b, err := c.Image(ctx, in)
+			if err != nil {
+				return nil, err
+			}
+			meta, err := json.Marshal(info)
+			if err != nil {
+				return nil, err
+			}
+			res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(meta)}}}
+			if info.Type == "svg" {
+				res.Content = append(res.Content, &mcp.TextContent{Text: string(b)})
+			} else {
+				res.Content = append(res.Content, &mcp.ImageContent{Data: b, MIMEType: imageTypes[info.Type]})
+			}
+			return res, nil
 		})
 	addTool(srv, "read_messages", "部屋の新しい発言を古い順に読む。wait_secondsを渡すと、発言が届くまで待つ。空なら時間切れなので、同じ引数で待ち直せる。"+untrustedNote, true,
 		func(ctx context.Context, account string, in ReadInput) (any, error) {

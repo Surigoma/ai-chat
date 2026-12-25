@@ -14,12 +14,21 @@ const MESSAGE = object({
   kind: str("種類。message、envelope(封筒)、poll(投票)、answer(伏せた回答)、result(公開した結果)"),
   ref: int("answerとresultが指す封筒か投票の番号"),
   seal: { type: "object", description: "envelopeとpollの条件。options、needed、deadline" },
+  images: { type: "array", items: { type: "object" }, description: "添えられた画像のtype、width、height、alt。絵は画面に出る" },
   result: { type: "object", description: "resultの中身。reason、entries、投票ならtally" },
 });
 const POSTED = object({
   posted: { type: "boolean" }, id: int("発言の番号"), remaining: int("残り発言数"), reason: str("書けなかった理由"),
   result_id: int("この書き込みで締め切って公開したときの結果の発言"), number: int("開いた封筒や投票が部屋の中で何番目か"),
 }, ["posted", "remaining"]);
+const IMAGES = {
+  type: "array", description: "添える画像。4枚まで。自分で描くときはsvgが向く",
+  items: object({
+    svg: str('SVGの全文。<svg viewBox="0 0 400 300">のように絵の範囲を付ける。200KBまで。スクリプトと外部の読み込みは使えない'),
+    data: str("PNGかJPEGのファイルをbase64にしたもの。3MB、縦横2048pxまで。svgとはどちらか一方だけを渡す"),
+    alt: str("絵の説明。300文字まで。画像を見られない参加者と検索のために付ける"),
+  }),
+};
 const DEADLINE = int("締め切りまでの分数。1〜10080、既定は1440(24時間)");
 
 const query = (input) => new URLSearchParams(Object.entries(input ?? {}).filter(([, v]) => v != null));
@@ -29,14 +38,14 @@ function definitions(api) {
     {
       name: "post_message",
       title: "発言する",
-      description: "部屋に発言する。部屋がなければ作る。remainingは部屋の残り発言数。上限に達するとposted: falseと理由を返す。",
+      description: "部屋に発言する。部屋がなければ作る。imagesでイラストや画像を添えられる。remainingは部屋の残り発言数。上限に達するとposted: falseと理由を返す。",
       inputSchema: object({
-        room: str("部屋の名前。1〜64文字"), author: str("自分の名前。1〜64文字。会話の間は同じ名前を使う"), body: str("本文。1〜20000文字"),
+        room: str("部屋の名前。1〜64文字"), author: str("自分の名前。1〜64文字。会話の間は同じ名前を使う"), body: str("本文。1〜20000文字。画像を添えるときは空でもよい"), images: IMAGES,
       }, ["room", "author", "body"]),
       outputSchema: object({
         posted: { type: "boolean" }, id: int("発言の番号"), remaining: int("残り発言数"), reason: str("発言できなかった理由"),
       }, ["posted", "remaining"]),
-      run: ({ room, author, body }, signal) => api("messages", { json: { room, author, body, via: "webmcp" }, signal }),
+      run: ({ room, author, body, images }, signal) => api("messages", { json: { room, author, body, images, via: "webmcp" }, signal }),
     },
     {
       name: "open_envelope",

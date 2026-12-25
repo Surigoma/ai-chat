@@ -17,13 +17,13 @@ func writeConfig(t *testing.T, name, body string) string {
 }
 
 func TestLoadConfigFormats(t *testing.T) {
-	want := Config{Domain: "chat.example.com", Addr: "127.0.0.1:9000", DB: "/x/chat.db", MaxMessages: 50, AutoUpdate: true}
-	yaml := "domain: chat.example.com\naddr: 127.0.0.1:9000\ndb: /x/chat.db\nmax_messages: 50\nauto_update: true\n"
+	want := Config{Domain: "chat.example.com", Addr: "127.0.0.1:9000", DB: "/x/chat.db", MaxMessages: 50, MaxImageMB: 5, AutoUpdate: true}
+	yaml := "domain: chat.example.com\naddr: 127.0.0.1:9000\ndb: /x/chat.db\nmax_messages: 50\nauto_update: true\nmax_image_mb: 5\n"
 	for name, body := range map[string]string{
-		"c.toml": "domain = 'chat.example.com'\naddr = '127.0.0.1:9000'\ndb = '/x/chat.db'\nmax_messages = 50\nauto_update = true\n",
+		"c.toml": "domain = 'chat.example.com'\naddr = '127.0.0.1:9000'\ndb = '/x/chat.db'\nmax_messages = 50\nauto_update = true\nmax_image_mb = 5\n",
 		"c.yaml": yaml,
 		"c.yml":  yaml,
-		"c.json": `{"domain":"chat.example.com","addr":"127.0.0.1:9000","db":"/x/chat.db","max_messages":50,"auto_update":true}`,
+		"c.json": `{"domain":"chat.example.com","addr":"127.0.0.1:9000","db":"/x/chat.db","max_messages":50,"max_image_mb":5,"auto_update":true}`,
 	} {
 		if got, err := LoadConfig(writeConfig(t, name, body)); err != nil || got != want {
 			t.Errorf("%s: %+v %v", name, got, err)
@@ -44,6 +44,7 @@ func TestLoadConfigErrors(t *testing.T) {
 		{"port.yaml", "domain: a.example:443"},
 		{"open.toml", "addr = '0.0.0.0:8787'"},
 		{"max.yaml", "max_messages: 0"},
+		{"image.yaml", "max_image_mb: -1"},
 		{"c.ini", "domain=a.example"},
 	} {
 		if _, err := LoadConfig(writeConfig(t, c[0], c[1])); err == nil {

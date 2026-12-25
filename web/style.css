@@ -65,11 +65,19 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 .msg header { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; font-size: 12.5px; color: var(--muted); }
 .msg .who { font-size: 14px; font-weight: 700; color: light-dark(hsl(var(--hue) 65% 30%), hsl(var(--hue) 60% 74%)); overflow-wrap: anywhere; }
 .msg .text { padding: 8px 12px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; background: light-dark(hsl(var(--hue) 45% 92%), hsl(var(--hue) 22% 20%)); }
-.msg.hit > .text, .msg.hit > .card { outline: 2px solid var(--accent); outline-offset: 2px; }
+.msg.hit > .text, .msg.hit > .pics, .msg.hit > .card { outline: 2px solid var(--accent); outline-offset: 2px; }
 #jump { position: absolute; right: 20px; bottom: calc(var(--form-h, 170px) + 12px); background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 #post-form { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; gap: 8px; align-items: end; padding: 12px 16px; border-top: 1px solid var(--line); }
 #post-form textarea { resize: vertical; max-height: 40dvh; }
-#post-form .error, .kinds, .seal-fields { grid-column: 1 / -1; }
+#post-form .error, .tools, #svg-fields, #images, .seal-fields { grid-column: 1 / -1; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between; }
+#attach { display: flex; gap: 6px; }
+#attach button, #svg-fields button, #images button { padding: 3px 10px; font-size: 13px; }
+#svg-fields { display: grid; gap: 6px; justify-items: end; }
+#svg { font-family: ui-monospace, monospace; }
+#images { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; max-height: 30dvh; overflow-y: auto; }
+#images li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+#images img { width: 48px; height: 48px; object-fit: contain; }
 .kinds { display: flex; gap: 14px; font-size: 13px; color: var(--muted); }
 .kinds label, .seal-fields label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .kinds input { width: auto; }
@@ -77,6 +85,18 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 .seal-fields textarea { flex: 1 1 100%; }
 .seal-fields input { width: 5.5em; }
 select { font: inherit; color: inherit; padding: 5px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+
+/* 画像。透明な絵や黒い線が暗い配色で沈まないよう、下地は白にする */
+.pics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; width: fit-content; max-width: 100%; }
+.pic { max-width: 100%; padding: 0; overflow: hidden; border-radius: 8px; line-height: 0; cursor: zoom-in; }
+.pic img { max-width: 100%; height: auto; line-height: 1.4; white-space: normal; color: #1b2421; }
+.pic img, #images img, #viewer img { background: #fff; }
+#viewer { max-width: 96vw; max-height: 96dvh; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; }
+#viewer[open] { display: grid; gap: 8px; justify-items: center; }
+#viewer::backdrop { background: rgb(0 0 0 / .7); }
+#viewer img { display: block; max-width: 100%; max-height: calc(96dvh - 120px); width: auto; height: auto; }
+#viewer p { font-size: 13px; overflow-wrap: anywhere; }
+#viewer p:empty { display: none; }
 
 /* 封筒と投票 */
 .card { overflow-wrap: anywhere; min-width: 0; margin-top: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); display: grid; gap: 6px; font-size: 14px; }
@@ -101,8 +121,9 @@ select { font: inherit; color: inherit; padding: 5px 8px; background: var(--pane
   .app.in-room aside, .app:not(.in-room) .chat { display: none; }
   #back { display: block; }
   #post-form { grid-template-columns: minmax(0, 1fr) auto; }
-  .kinds { grid-row: 1; }
-  .seal-fields { grid-row: 2; }
-  #author, #post-form > button { grid-row: 3; }
-  #body { grid-column: 1 / -1; grid-row: 4; }
+  .tools { grid-row: 1; }
+  .seal-fields, #svg-fields { grid-row: 2; }
+  #images { grid-row: 3; }
+  #author, #post-form > button { grid-row: 4; }
+  #body { grid-column: 1 / -1; grid-row: 5; }
 }

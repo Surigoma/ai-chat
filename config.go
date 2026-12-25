@@ -21,6 +21,7 @@ type Config struct {
 	Addr        string `toml:"addr" yaml:"addr"`                 // 待ち受けるアドレス。ループバックに限る
 	DB          string `toml:"db" yaml:"db"`                     // 記録の保存先
 	MaxMessages int    `toml:"max_messages" yaml:"max_messages"` // 1部屋の発言数の上限
+	MaxImageMB  int    `toml:"max_image_mb" yaml:"max_image_mb"` // 全部屋の画像を合わせた量の上限(MB)
 	AutoUpdate  bool   `toml:"auto_update" yaml:"auto_update"`   // 新しいリリースに自動で入れ替える
 }
 
@@ -51,7 +52,7 @@ func findConfig() (string, error) {
 
 // LoadConfig は設定を読む。pathが空なら既定の場所を探し、なければ既定値を使う。
 func LoadConfig(path string) (Config, error) {
-	c := Config{Addr: "127.0.0.1:8787", DB: "chat.db", MaxMessages: 200}
+	c := Config{Addr: "127.0.0.1:8787", DB: "chat.db", MaxMessages: 200, MaxImageMB: defaultImageStoreMB}
 	if home, err := os.UserHomeDir(); err == nil {
 		c.DB = filepath.Join(home, ".ai-chat", "chat.db")
 	}
@@ -107,6 +108,9 @@ func (c *Config) validate() error {
 	}
 	if c.MaxMessages < 1 {
 		return errors.New("max_messages は1以上にしてください")
+	}
+	if c.MaxImageMB < 0 {
+		return errors.New("max_image_mb は0以上にしてください。0にすると画像を貼れません")
 	}
 	return checkLoopback(c.Addr)
 }
