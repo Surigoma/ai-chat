@@ -16,10 +16,9 @@ import (
 // 読み取って書き直す。画面では<img>で表示し、配るときのCSPでもスクリプトを禁じる。
 
 const (
-	maxSVGLen   = 200_000 // バイト
+	maxSVGLen   = 300_000 // バイト
 	maxSVGDepth = 100
-	maxSVGCost  = 100_000 // useや模様の参照を展開した後の要素の数
-	svgSide     = 1024    // 書き直したSVGの長い方の辺。拡大しても荒れないので、大きさはそろえる
+	svgSide     = 1024 // 書き直したSVGの長い方の辺。拡大しても荒れないので、大きさはそろえる
 	svgSpace    = "http://www.w3.org/2000/svg"
 )
 
@@ -30,9 +29,9 @@ func init() {
 		path rect circle ellipse line polyline polygon text tspan textPath
 		linearGradient radialGradient stop pattern clipPath mask marker
 		animate animateTransform animateMotion mpath set
-		filter feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting
+		filter feBlend feColorMatrix feComponentTransfer feComposite feDiffuseLighting
 		feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur
-		feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence`) {
+		feMerge feMergeNode feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence`) {
 		svgElements[name] = true
 	}
 }
@@ -42,27 +41,34 @@ type svgNode struct {
 	text     string
 	attrs    []xml.Attr
 	children []*svgNode
-	cost     int // 参照を展開した後の要素の数。0は未計算、-1は計算中
+	drawing  *svgDrawing // 描く重さ。svgcost.goで求める
+	extra    []xml.Attr  // <style>の@keyframesと、動く要素が変える値
 }
 
-// cleanSVG は、SVGを確かめて安全な形に書き直し、表示の大きさを返す。
-func cleanSVG(src string) (out []byte, width, height int, err error) {
+// svgInfo は、書き直したSVGについて分かったこと。
+type svgInfo struct {
+	width, height int
+	heavy         string // 空でなければ、押すまで描かない理由
+}
+
+// cleanSVG は、SVGを確かめて安全な形に書き直す。
+func cleanSVG(src string) (out []byte, info svgInfo, err error) {
 	if len(src) > maxSVGLen {
-		return nil, 0, 0, InputError(fmt.Sprintf("SVGは%dKBまでにしてください(今は%dKB)", maxSVGLen/1000, len(src)/1000))
+		return nil, info, InputError(fmt.Sprintf("SVGは%dKBまでにしてください(今は%.1fKB)", maxSVGLen/1000, math.Ceil(float64(len(src))/100)/10))
 	}
 	d := xml.NewDecoder(strings.NewReader(src))
 	var root *svgNode
 	for root == nil {
 		tok, err := d.Token()
 		if err != nil {
-			return nil, 0, 0, svgSyntaxError(err)
+			return nil, info, svgSyntaxError(err)
 		}
 		if start, ok := tok.(xml.StartElement); ok {
 			if start.Name.Local != "svg" || !isSVGName(start.Name) {
-				return nil, 0, 0, InputError("SVGは<svg>から始めてください")
+				return nil, info, InputError("SVGは<svg>から始めてください")
 			}
 			if root, err = readSVG(d, start, 0); err != nil {
-				return nil, 0, 0, err
+				return nil, info, err
 			}
 		}
 	}
@@ -72,18 +78,19 @@ func cleanSVG(src string) (out []byte, width, height int, err error) {
 			break
 		}
 		if err != nil {
-			return nil, 0, 0, svgSyntaxError(err)
+			return nil, info, svgSyntaxError(err)
 		}
 		if _, ok := tok.(xml.StartElement); ok {
-			return nil, 0, 0, InputError("SVGの一番外側の要素は、<svg>1つだけにしてください")
+			return nil, info, InputError("SVGの一番外側の要素は、<svg>1つだけにしてください")
 		}
 	}
-	if err := checkSVGCost(root); err != nil {
-		return nil, 0, 0, err
-	}
-	box, width, height, err := svgSize(root)
+	box, side, width, height, err := svgSize(root)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, info, err
+	}
+	info.width, info.height = width, height
+	if info.heavy, err = weighSVG(root, side); err != nil {
+		return nil, info, err
 	}
 	root.attrs = append([]xml.Attr{
 		svgAttr("xmlns", svgSpace), svgAttr("viewBox", box),
@@ -91,7 +98,7 @@ func cleanSVG(src string) (out []byte, width, height int, err error) {
 	}, root.attrs...)
 	var b strings.Builder
 	writeSVG(&b, root)
-	return []byte(b.String()), width, height, nil
+	return []byte(b.String()), info, nil
 }
 
 func svgAttr(name, value string) xml.Attr {
@@ -116,6 +123,9 @@ func svgSyntaxError(err error) error {
 func readSVG(d *xml.Decoder, start xml.StartElement, depth int) (*svgNode, error) {
 	if depth > maxSVGDepth {
 		return nil, InputError(fmt.Sprintf("SVGの入れ子は%d段までにしてください", maxSVGDepth))
+	}
+	if name := start.Name.Local; name == "feMorphology" || name == "feConvolveMatrix" {
+		return nil, InputError(fmt.Sprintf("SVGに<%s>は使えません。描くのが重く、見る人の画面が止まるおそれがあります。文字や図形の縁取りはstrokeで描けます", name))
 	}
 	if !svgElements[start.Name.Local] {
 		return nil, InputError(fmt.Sprintf("SVGに<%s>は使えません。図形、文字、グラデーションなどで描いてください", start.Name.Local))
@@ -156,10 +166,6 @@ func readSVG(d *xml.Decoder, start xml.StartElement, depth int) (*svgNode, error
 				for _, c := range n.children {
 					css.WriteString(c.text)
 				}
-				// 参照の数を確かめられるよう、模様などの参照は要素の属性にだけ書かせる。
-				if strings.Contains(strings.ToLower(css.String()), "url(") {
-					return nil, InputError(`SVGの<style>にurl()は使えません。fill="url(#名前)"のように要素に書いてください`)
-				}
 				if err := checkSVGValue(css.String()); err != nil {
 					return nil, err
 				}
@@ -191,6 +197,8 @@ func cleanSVGAttr(a *xml.Attr, element string) (keep bool, err error) {
 		return false, nil
 	case strings.HasPrefix(name, "on"):
 		return false, InputError(fmt.Sprintf("SVGに%sは使えません。スクリプトは動かせません", a.Name.Local))
+	case name == "id" && strings.Contains(a.Value, ";"):
+		return false, InputError("SVGのidに「;」は使えません")
 	case name == "href":
 		a.Value = strings.TrimSpace(a.Value)
 		if !strings.HasPrefix(a.Value, "#") {
@@ -206,7 +214,6 @@ func cleanSVGAttr(a *xml.Attr, element string) (keep bool, err error) {
 
 var (
 	cssURL   = regexp.MustCompile(`(?i)url\(\s*["']?\s*(.?)`)
-	svgRef   = regexp.MustCompile(`(?i)url\(\s*["']?\s*#([^"')\s]+)`)
 	cssLoads = []string{"@import", "@font-face", "@namespace", "image-set(", "src(", "javascript:", "expression("}
 )
 
@@ -229,76 +236,9 @@ func checkSVGValue(s string) error {
 	return nil
 }
 
-// checkSVGCost は、参照を重ねて見る人のブラウザを固まらせるSVGを断る。
-// 10個ずつ参照する要素を10段重ねるだけで、描く数は100億になる。
-func checkSVGCost(root *svgNode) error {
-	ids := map[string]*svgNode{}
-	var index func(n *svgNode)
-	index = func(n *svgNode) {
-		for _, a := range n.attrs {
-			if a.Name.Local == "id" && ids[a.Value] == nil {
-				ids[a.Value] = n
-			}
-		}
-		for _, c := range n.children {
-			index(c)
-		}
-	}
-	index(root)
-	var cost func(n *svgNode) error
-	cost = func(n *svgNode) error {
-		if n.cost > 0 {
-			return nil
-		}
-		if n.cost < 0 {
-			return InputError("SVGの中の参照が輪になっています")
-		}
-		n.cost = -1
-		total := 1
-		add := func(c *svgNode) error {
-			if c == nil {
-				return nil
-			}
-			if err := cost(c); err != nil {
-				return err
-			}
-			if total += c.cost; total > maxSVGCost {
-				return InputError("SVGが複雑すぎます。要素や参照を減らしてください")
-			}
-			return nil
-		}
-		for _, c := range n.children {
-			if err := add(c); err != nil {
-				return err
-			}
-		}
-		for _, a := range n.attrs {
-			var refs []string
-			if a.Name.Local == "href" {
-				refs = append(refs, a.Value[1:])
-			}
-			for _, m := range svgRef.FindAllStringSubmatch(a.Value, -1) {
-				refs = append(refs, m[1])
-			}
-			for _, r := range refs {
-				// 動きを付ける要素は親を指すことがある。描く数は増えないので数えない。
-				if strings.HasPrefix(n.name, "animate") || n.name == "set" || n.name == "mpath" {
-					continue
-				}
-				if err := add(ids[r]); err != nil {
-					return err
-				}
-			}
-		}
-		n.cost = total
-		return nil
-	}
-	return cost(root)
-}
-
 // svgSize は、絵の範囲(viewBox)と表示の大きさを決め、元の指定を根元から外す。
 // 大きさが分からないと、画面で読み込む前の場所を取れない。
-func svgSize(root *svgNode) (box string, width, height int, err error) {
+func svgSize(root *svgNode) (box string, side float64, width, height int, err error) {
 	var view, w, h string
 	rest := root.attrs[:0]
 	for _, a := range root.attrs {
@@ -330,10 +270,11 @@ func svgSize(root *svgNode) (box string, width, height int, err error) {
 		box = fmt.Sprintf("0 0 %g %g", bw, bh)
 	}
 	if !(bw > 0 && bh > 0) {
-		return "", 0, 0, InputError(`SVGの<svg>に、絵の範囲をviewBox="0 0 幅 高さ"の形で付けてください`)
+		return "", 0, 0, 0, InputError(`SVGの<svg>に、絵の範囲をviewBox="0 0 幅 高さ"の形で付けてください`)
 	}
-	scale := svgSide / max(bw, bh)
-	return box, max(1, int(math.Round(bw*scale))), max(1, int(math.Round(bh*scale))), nil
+	side = max(bw, bh)
+	scale := svgSide / side
+	return box, side, max(1, int(math.Round(bw*scale))), max(1, int(math.Round(bh*scale))), nil
 }
 
 func writeSVG(b *strings.Builder, n *svgNode) {

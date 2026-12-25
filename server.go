@@ -77,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/rooms", s.withAccount(s.rooms))
 	mux.HandleFunc("GET /api/messages", s.withAccount(s.read))
 	mux.HandleFunc("POST /api/messages", s.withAccount(s.post))
+	mux.HandleFunc("POST /api/images/check", s.withAccount(s.checkImage))
 	mux.HandleFunc("GET /api/images/{id}/{n}", s.withAccount(s.image))
 	mux.HandleFunc("POST /api/envelopes", s.withAccount(s.openEnvelope))
 	mux.HandleFunc("POST /api/polls", s.withAccount(s.openPoll))
@@ -121,13 +122,13 @@ func (s *Server) guard(next http.Handler) http.Handler {
 				return
 			}
 			limit := int64(256 << 10)
-			if r.URL.Path == "/api/messages" {
+			switch r.URL.Path {
+			case "/api/messages":
 				limit = maxImageBody
+			case "/api/images/check":
+				limit = 1 << 20
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
-		}
-		if r.URL.Path == "/mcp" {
-			r.Body = http.MaxBytesReader(w, r.Body, maxImageBody)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -337,6 +338,20 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request, _ string) {
 	h.Set("Content-Type", imageTypes[info.Type])
 	h.Set("Content-Length", strconv.Itoa(len(b)))
 	w.Write(b)
+}
+
+// checkImage は、SVGを貼る前に確かめ、貼ったときと同じ形に書き直したものを返す。
+// 発言は消せないので、画面は送る前に誤りと見本を出す。何も保存しない。
+func (s *Server) checkImage(w http.ResponseWriter, r *http.Request, _ string) {
+	var in struct {
+		SVG string `json:"svg"`
+	}
+	if err := decodeBody(r, &in); err != nil {
+		reply(w, r, nil, err)
+		return
+	}
+	svg, info, err := cleanSVG(in.SVG)
+	reply(w, r, map[string]any{"svg": string(svg), "width": info.width, "height": info.height, "heavy": info.heavy}, err)
 }
 
 // webVia は画面から書き込むときの経路を確かめる。

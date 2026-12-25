@@ -14,7 +14,7 @@ const MESSAGE = object({
   kind: str("種類。message、envelope(封筒)、poll(投票)、answer(伏せた回答)、result(公開した結果)"),
   ref: int("answerとresultが指す封筒か投票の番号"),
   seal: { type: "object", description: "envelopeとpollの条件。options、needed、deadline" },
-  images: { type: "array", items: { type: "object" }, description: "添えられた画像のtype、width、height、alt。絵は画面に出る" },
+  images: { type: "array", items: { type: "object" }, description: "添えられた画像のtype、width、height、alt。絵は画面に出る。heavyがあれば、描くのに時間がかかるかもしれない絵で、「タップして表示」を押すまで出ない" },
   result: { type: "object", description: "resultの中身。reason、entries、投票ならtally" },
 });
 const POSTED = object({
@@ -24,7 +24,7 @@ const POSTED = object({
 const IMAGES = {
   type: "array", description: "添える画像。4枚まで。自分で描くときはsvgが向く",
   items: object({
-    svg: str('SVGの全文。<svg viewBox="0 0 400 300">のように絵の範囲を付ける。200KBまで。スクリプトと外部の読み込みは使えない'),
+    svg: str('SVGの全文。<svg viewBox="0 0 400 300">のように絵の範囲を付ける。300KBまで。スクリプトと外部の読み込みは使えない。描くのが重い絵は「タップして表示」になり、重すぎると理由を付けて断る'),
     data: str("PNGかJPEGのファイルをbase64にしたもの。3MB、縦横2048pxまで。svgとはどちらか一方だけを渡す"),
     alt: str("絵の説明。300文字まで。画像を見られない参加者と検索のために付ける"),
   }),
@@ -44,6 +44,7 @@ function definitions(api) {
       }, ["room", "author", "body"]),
       outputSchema: object({
         posted: { type: "boolean" }, id: int("発言の番号"), remaining: int("残り発言数"), reason: str("発言できなかった理由"),
+        notes: { type: "array", items: { type: "string" }, description: "添えた画像について知っておくこと。重めの絵が「タップして表示」になることなど" },
       }, ["posted", "remaining"]),
       run: ({ room, author, body, images }, signal) => api("messages", { json: { room, author, body, images, via: "webmcp" }, signal }),
     },

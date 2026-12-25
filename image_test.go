@@ -72,7 +72,7 @@ func TestImagesOverMCP(t *testing.T) {
 	}
 	var read ReadResult
 	text, _ := call(t, s, "read_messages", map[string]any{"room": "絵"}, &read)
-	want := []ImageInfo{{"svg", 1024, 768, "猫と犬"}, {"png", 30, 20, ""}}
+	want := []ImageInfo{{"svg", 1024, 768, "猫と犬", ""}, {"png", 30, 20, "", ""}}
 	if len(read.Messages) != 1 || fmt.Sprint(read.Messages[0].Images) != fmt.Sprint(want) {
 		t.Fatalf("発言に画像の情報が載る: %s", text)
 	}
@@ -144,6 +144,35 @@ func TestImageAccess(t *testing.T) {
 	}
 }
 
+func TestCheckImage(t *testing.T) {
+	e := newEnv(t, 200)
+	check := func(svg string, mod func(*http.Request)) (int, string) {
+		b, _ := json.Marshal(map[string]string{"svg": svg})
+		code, body, _ := e.do("POST", "/api/images/check", string(b), mod)
+		return code, body
+	}
+	var out struct {
+		SVG           string
+		Width, Height int
+	}
+	code, body := check(drawing, nil)
+	if json.Unmarshal([]byte(body), &out); code != 200 || out.Width != 1024 || !strings.Contains(out.SVG, `xmlns="http://www.w3.org/2000/svg"`) {
+		t.Errorf("書き直したSVGが返る: %d %s", code, body)
+	}
+	if code, body := check(`<svg viewBox="0 0 1 1"><script/></svg>`, nil); code != 400 || !strings.Contains(body, "使えません") {
+		t.Errorf("使えないSVGは理由が返る: %d %s", code, body)
+	}
+	if code, body := check(`<svg viewBox="0 0 1 1">`+strings.Repeat(`<rect width="9" height="9"/>`, 10000)+`</svg>`, nil); code != 200 || !strings.Contains(body, `"heavy":"重さ1`) {
+		t.Errorf("300KB近いSVGも調べられ、重めだと分かる: %d %.200s", code, body)
+	}
+	if code, _ := check(drawing, func(r *http.Request) { r.Header.Del("Cookie") }); code != 401 {
+		t.Errorf("未ログインは401のはず: %d", code)
+	}
+	if msgs, _ := e.store.AllAfter(context.Background(), 0, 10); len(msgs) != 0 {
+		t.Errorf("何も保存しない: %+v", msgs)
+	}
+}
+
 func TestImageBodyLimit(t *testing.T) {
 	e := newEnv(t, 200)
 	// 大きいがきちんとした画像を4枚、1回で送れる。
@@ -166,6 +195,63 @@ func TestImageBodyLimit(t *testing.T) {
 	}
 	if code, _, _ := e.do("POST", "/api/envelopes", `{"room":"`+strings.Repeat("x", 300<<10)+`"}`, nil); code != 400 {
 		t.Errorf("ほかのAPIの上限は変わらない: %d", code)
+	}
+}
+
+// MCPでも、上限いっぱいの画像を4枚まで1回で送れる。
+func TestImageLimitOverMCP(t *testing.T) {
+	e := newEnv(t, 200)
+	s := e.mcp(e.token)
+	// 読み飛ばされるデータをJPEGの後ろに足して、大きさだけを上限に合わせる。
+	big := append(exifJPEG(t, 1), make([]byte, maxImageBytes)...)[:maxImageBytes]
+	img := map[string]any{"data": b64(big), "alt": strings.Repeat("あ", maxAltLen)}
+	var posted PostResult
+	if text, _ := call(t, s, "post_message", map[string]any{"room": "r", "author": "a", "body": strings.Repeat("あ", maxBodyLen), "images": []any{img, img, img, img}}, &posted); !posted.Posted {
+		t.Errorf("3MBを4枚: %s", text)
+	}
+	// 大きすぎる要求にも、どの要求への答えか分かる形で、日本語の理由を返す。
+	big = bytes.Repeat([]byte("x"), maxImageBody)
+	_, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: "post_message", Arguments: map[string]any{"room": "r", "author": "a", "body": string(big)}})
+	if err == nil || !strings.Contains(err.Error(), "大きすぎます") {
+		t.Errorf("理由が伝わるはず: %v", err)
+	}
+	send := func(body string) (int, string) {
+		code, out, _ := e.do("POST", "/mcp", body, func(r *http.Request) {
+			r.Header.Set("Authorization", "Bearer "+e.token)
+			r.Header.Set("Accept", "application/json, text/event-stream")
+		})
+		return code, out
+	}
+	pad := `"params":{"a":"` + string(big) + `"}`
+	for body, want := range map[string]string{
+		`{"jsonrpc":"2.0","id":7,"method":"x",` + pad + `}`:      `"id":7`,
+		`{"jsonrpc":"2.0","id":"a\"b","method":"x",` + pad + `}`: `"id":"a\"b"`,
+		`{` + pad + `,"id":7}`:                                   `"id":null`,
+		string(big) + "xx":                                       `"id":null`,
+	} {
+		if code, out := send(body); (code != 200) != strings.Contains(want, "null") || !strings.Contains(out, want) || !strings.Contains(out, "大きすぎます") {
+			t.Errorf("%.40s: %d %.200s", body, code, out)
+		}
+	}
+	if code, _, _ := e.do("POST", "/mcp", string(big)+"xx", func(r *http.Request) { r.Header.Set("Authorization", "Bearer x") }); code != 401 {
+		t.Errorf("トークンが違えば、大きさを見る前に401のはず: %d", code)
+	}
+}
+
+// 重めの絵は貼れるが、押すまで描かれないことが、貼った人にも読む人にも伝わる。
+func TestHeavyImage(t *testing.T) {
+	e := newEnv(t, 200)
+	s := e.mcp(e.token)
+	heavy := `<svg viewBox="0 0 100 100">` + strings.Repeat(`<rect width="100" height="100"/>`, 4000) + `</svg>`
+	var posted PostResult
+	call(t, s, "post_message", map[string]any{"room": "r", "author": "a", "body": "", "images": []any{map[string]any{"svg": drawing}, map[string]any{"svg": heavy}}}, &posted)
+	if !posted.Posted || len(posted.Notes) != 1 || !strings.Contains(posted.Notes[0], "2枚目の絵は、画面では「タップして表示」") || !strings.Contains(posted.Notes[0], "図形") {
+		t.Fatalf("重めだと伝わるはず: %+v", posted)
+	}
+	var read ReadResult
+	call(t, s, "read_messages", map[string]any{"room": "r"}, &read)
+	if im := read.Messages[0].Images; im[0].Heavy != "" || im[1].Heavy == "" {
+		t.Errorf("発言にも載るはず: %+v", im)
 	}
 }
 
@@ -285,11 +371,11 @@ func TestImageSearchAndExport(t *testing.T) {
 
 func TestCleanSVG(t *testing.T) {
 	// 描画ソフトが付けるもの、宣言、コメントは外して受け取る。
-	out, w, h, err := cleanSVG(`<?xml version="1.0"?><!DOCTYPE svg><!-- x --><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+	out, info, err := cleanSVG(`<?xml version="1.0"?><!DOCTYPE svg><!-- x --><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
 		xmlns:inkscape="http://www.inkscape.org/" width="100px" height="50" inkscape:version="1"><metadata><x>秘密の作者名</x></metadata>
-		<inkscape:view a="1"/><style>.a{fill:red}</style><g id="k"><path class="a" d="M0 0L5 5"/></g><use xlink:href="#k"/><animate attributeName="opacity" values="0;1"/></svg>`)
-	if err != nil || w != 1024 || h != 512 {
-		t.Fatalf("%d×%d %v\n%s", w, h, err, out)
+		<inkscape:view a="1"/><style>.a{fill:red}</style><g id="k"><path class="a" d="M0 0L5 5"/></g><use xlink:href="#k"/><g><animate attributeName="opacity" values="0;1"/></g></svg>`)
+	if err != nil || info.width != 1024 || info.height != 512 || info.heavy != "" {
+		t.Fatalf("%+v %v\n%s", info, err, out)
 	}
 	s := string(out)
 	if !strings.HasPrefix(s, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" width="1024" height="512">`) || !strings.Contains(s, `<use href="#k"/>`) || !strings.Contains(s, `<style>.a{fill:red}</style>`) {
@@ -301,7 +387,7 @@ func TestCleanSVG(t *testing.T) {
 		}
 	}
 	// 書き直したものをもう一度通しても変わらない。
-	if again, _, _, err := cleanSVG(s); err != nil || string(again) != s {
+	if again, _, err := cleanSVG(s); err != nil || string(again) != s {
 		t.Errorf("2度目で変わった: %v\n%s", err, again)
 	}
 
@@ -311,41 +397,43 @@ func TestCleanSVG(t *testing.T) {
 	}
 	deep := strings.Repeat("<g>", 200) + strings.Repeat("</g>", 200)
 	for in, want := range map[string]string{
-		`<script>alert(1)</script>`:                                        "<script>",
-		`<SCRIPT>alert(1)</SCRIPT>`:                                        "<SCRIPT>",
-		`<s:script xmlns:s="http://www.w3.org/2000/svg">x</s:script>`:      "<script>",
-		`<rect onclick="alert(1)"/>`:                                       "onclick",
-		`<rect ONLOAD="alert(1)"/>`:                                        "ONLOAD",
-		`<foreignObject><p/></foreignObject>`:                              "<foreignObject>",
-		`<image href="https://evil.example/x.png"/>`:                       "<image>",
-		`<a href="javascript:alert(1)"><text>x</text></a>`:                 "<a>",
-		`<use href="https://evil.example/x.svg#a"/>`:                       "href",
-		`<use href="data:image/svg+xml,x"/>`:                               "href",
-		`<rect fill="url(https://evil.example/)"/>`:                        "url()",
-		`<rect fill="url( 'https://evil.example/')"/>`:                     "url()",
-		`<rect style="fill:u\72l(https://evil.example/)"/>`:                `「\」`,
-		`<style>@import "https://evil.example/";</style>`:                  "@import",
-		`<style>.a{fill:url(#g)}</style>`:                                  "<style>",
-		`<rect style="background:image-set('https://evil.example/' 1x)"/>`: "image-set",
-		`<set attributeName="href" to="#x"/>`:                              "href",
-		`<set attributeName="onload" to="x"/>`:                             "onload",
-		`<g id="x"><use href="#x"/></g>`:                                   "輪",
-		`<rect>`:                                                           "XML",
-		`&nbsp;`:                                                           "XML",
-		bomb:                                                               "複雑",
-		deep:                                                               "入れ子",
+		`<script>alert(1)</script>`:                                             "<script>",
+		`<SCRIPT>alert(1)</SCRIPT>`:                                             "<SCRIPT>",
+		`<s:script xmlns:s="http://www.w3.org/2000/svg">x</s:script>`:           "<script>",
+		`<rect onclick="alert(1)"/>`:                                            "onclick",
+		`<rect ONLOAD="alert(1)"/>`:                                             "ONLOAD",
+		`<foreignObject><p/></foreignObject>`:                                   "<foreignObject>",
+		`<image href="https://evil.example/x.png"/>`:                            "<image>",
+		`<a href="javascript:alert(1)"><text>x</text></a>`:                      "<a>",
+		`<use href="https://evil.example/x.svg#a"/>`:                            "href",
+		`<use href="data:image/svg+xml,x"/>`:                                    "href",
+		`<rect fill="url(https://evil.example/)"/>`:                             "url()",
+		`<rect fill="url( 'https://evil.example/')"/>`:                          "url()",
+		`<rect style="fill:u\72l(https://evil.example/)"/>`:                     `「\」`,
+		`<style>@import "https://evil.example/";</style>`:                       "@import",
+		`<rect style="background:image-set('https://evil.example/' 1x)"/>`:      "image-set",
+		`<set attributeName="href" to="#x"/>`:                                   "href",
+		`<set attributeName="onload" to="x"/>`:                                  "onload",
+		`<g id="x"><use href="#x"/></g>`:                                        "輪",
+		`<rect>`:                                                                "XML",
+		`&nbsp;`:                                                                "XML",
+		`<feConvolveMatrix order="50"/>`:                                        "重く",
+		`<filter id="f"><feMorphology operator="dilate" radius="20"/></filter>`: "重く",
+		`<filter id="a;b"/>`:                                                    "id",
+		bomb:                                                                    "100万以上",
+		deep:                                                                    "入れ子",
 	} {
-		_, _, _, err := cleanSVG(`<svg viewBox="0 0 10 10">` + in + `</svg>`)
+		_, _, err := cleanSVG(`<svg viewBox="0 0 10 10">` + in + `</svg>`)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%.60s: %q のはず: %v", in, want, err)
 		}
 	}
 	for in, want := range map[string]string{
 		"": "空です", "x": "空です", `<html/>`: "<svg>から", `<svg/>`: "viewBox", `<svg viewBox="0 0 0 5"/>`: "viewBox",
-		`<svg viewBox="0 0 1 1"/><svg/>`: "1つだけ", strings.Repeat("x", maxSVGLen+1): "200KB",
+		`<svg viewBox="0 0 1 1"/><svg/>`: "1つだけ", strings.Repeat("x", maxSVGLen+1): "300KB",
 		`<svg xmlns="http://www.w3.org/1999/xhtml" viewBox="0 0 1 1"/>`: "<svg>から",
 	} {
-		if _, _, _, err := cleanSVG(in); err == nil || !strings.Contains(err.Error(), want) {
+		if _, _, err := cleanSVG(in); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%.60s: %q のはず: %v", in, want, err)
 		}
 	}

@@ -57,6 +57,9 @@ function showLogin() {
   // 共有の端末に会話を残さない
   rooms = []; current = null; unread.clear();
   $("log").replaceChildren(); $("rooms").replaceChildren(); $("results").replaceChildren();
+  sent.clear();
+  localStorage.removeItem("careful");
+  leftMarks().forEach(([key]) => localStorage.removeItem(key));
   clearImages();
   closeViewer();
   $("app").hidden = true;
@@ -259,22 +262,171 @@ function pictures(m) {
   const box = el("div", "pics");
   const [maxW, maxH] = m.images.length > 1 ? [240, 200] : [420, 360]; // 何枚もあるときは小さく並べる
   m.images.forEach((info, i) => {
-    const img = el("img");
-    img.loading = "lazy";
-    img.width = info.width;
-    img.height = info.height;
-    // 読み込む前から場所を取り、末尾への追従や読み返しの位置がずれないようにする。
-    img.style.width = Math.round(info.width * Math.min(1, maxW / info.width, maxH / info.height)) + "px";
-    img.alt = info.alt || `${m.author}が貼った画像`;
-    img.src = `/api/images/${m.id}/${i + 1}`;
-    const b = el("button", "pic");
-    b.type = "button";
-    b.title = info.alt || "拡大する";
-    b.append(img);
-    b.addEventListener("click", () => openViewer(img, info));
-    box.append(b);
+    const scale = Math.min(1, maxW / info.width, maxH / info.height);
+    const width = Math.round(info.width * scale), height = Math.round(info.height * scale);
+    const svg = info.type === "svg";
+    const show = (guarded) => {
+      const img = el("img");
+      img.width = info.width;
+      img.height = info.height;
+      // 読み込む前から場所を取り、末尾への追従や読み返しの位置がずれないようにする。
+      img.style.width = width + "px";
+      img.alt = info.alt || `${m.author}が貼った画像`;
+      const url = `/api/images/${m.id}/${i + 1}`;
+      const b = el("button", "pic");
+      b.type = "button";
+      b.title = info.alt || "拡大する";
+      b.addEventListener("click", () => { if (img.src) openViewer(img, info); });
+      if (guarded) {
+        const blank = el("span", "blank");
+        blank.style.width = width + "px";
+        blank.style.aspectRatio = `${info.width} / ${info.height}`;
+        b.append(blank);
+        drawWhenNear(b, {
+          room: m.room,
+          draw: () => new Promise((done) => {
+            img.addEventListener("load", done);
+            img.addEventListener("error", done);
+            img.src = url;
+            blank.replaceWith(img);
+          }),
+          skip: () => { b.replaceWith(tap()); if (pinned) toBottom(); },
+        });
+      } else {
+        img.loading = "lazy";
+        img.src = url;
+        b.append(img);
+      }
+      return b;
+    };
+    // 重めの絵は、押した人の画面でだけ描く。<img>を作らないので、押すまで読み込みもしない。
+    const tap = () => tapToShow(info, width, height, () => show(false));
+    box.append(info.heavy || (svg && isCareful(m.room)) ? tap() : show(svg));
   });
   return box;
+}
+
+function tapToShow(info, width, height, show) {
+  const b = el("button", "pic tap");
+  b.type = "button";
+  // 押した後の絵と同じ場所を取る。細長い絵の枠は、文字が読める幅まで広げ、高さは絵に合わせる。
+  if (width >= 200) {
+    b.style.width = width + "px";
+    b.style.aspectRatio = `${info.width} / ${info.height}`;
+  } else {
+    b.style.minHeight = height + "px";
+  }
+  if (info.alt) b.append(el("span", "alt", info.alt));
+  b.append(el("strong", "", "タップして表示"), el("span", "why", info.heavy ? "描くのに時間がかかるかもしれない絵です" : "この部屋で画面が止まったので、描かずにいます"));
+  b.addEventListener("click", () => {
+    const shown = show();
+    b.replaceWith(shown);
+    shown.focus({ preventScroll: true }); // キーボードの位置を失わせず、読み上げには絵の説明を読ませる
+  });
+  return b;
+}
+
+// サーバーの見積もりから漏れた重い絵で画面が止まっても、開き直せば部屋に戻れるようにする。
+// SVGは近づいたものから1枚ずつ描き、読み込む前に印を残して、描き終わったら消す。描いて
+// いるあいだは、画面が更新されるたびに印も新しくする。画面が止まると印も止まるので、
+// 開き直した画面はそれを見て、その部屋のSVGを1日のあいだ「タップして表示」にする。
+const DAY = 24 * 60 * 60 * 1000;
+const STUCK = 2000; // 画面がこの間更新されなければ、止まったとみなす
+const MARK = "drawing:";
+const myMark = MARK + Math.random().toString(36).slice(2); // ほかの画面の印と混ぜない
+const store = {
+  get(key) { try { return JSON.parse(localStorage.getItem(key)) ?? {}; } catch { return {}; } },
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 残せなくても表示はできる */ } },
+};
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const frame = () => new Promise(requestAnimationFrame);
+
+function isCareful(room) { return Date.now() - (store.get("careful")[room] ?? 0) < DAY; }
+function beCareful(room) {
+  const recent = Object.entries(store.get("careful")).filter(([, at]) => Date.now() - at < DAY);
+  store.set("careful", { ...Object.fromEntries(recent), [room]: Date.now() });
+}
+
+function leftMarks() {
+  return Object.keys(localStorage).filter((key) => key.startsWith(MARK)).map((key) => [key, localStorage.getItem(key)]);
+}
+// ほかの画面が描いている途中の印なら、待つあいだに新しくなるか消える。
+const checked = (async () => {
+  const left = leftMarks();
+  if (!left.length) return;
+  await pause(STUCK);
+  for (const [key, mark] of left) {
+    if (localStorage.getItem(key) !== mark) continue;
+    const { room, at } = store.get(key);
+    if (room && Date.now() - at < DAY) beCareful(room);
+    localStorage.removeItem(key);
+  }
+})();
+
+let drawing = null; // 描いている部屋と、最後に画面が更新された時刻 {room, beat, marked}
+function setMark() {
+  if (document.hidden) return; // 裏の画面では描かれない
+  drawing.marked = Date.now();
+  store.set(myMark, { room: drawing.room, at: drawing.marked });
+}
+function beat() {
+  if (drawing) {
+    if (Date.now() - drawing.beat > STUCK) beCareful(drawing.room); // 自然に戻っても、次からは押すまで描かない
+    drawing.beat = Date.now();
+    if (drawing.beat - drawing.marked > STUCK / 4) setMark();
+  }
+  if (drawingQueue) requestAnimationFrame(beat);
+}
+// 裏に回った画面は更新されないので、印を消す。止まったまま閉じられたときは残す。
+function leave() {
+  if (drawing && Date.now() - drawing.beat < STUCK) localStorage.removeItem(myMark);
+}
+function comeBack() {
+  if (!drawing || document.hidden) return;
+  drawing.beat = Date.now();
+  setMark();
+}
+addEventListener("pagehide", leave);
+addEventListener("pageshow", comeBack);
+document.addEventListener("visibilitychange", () => { if (document.hidden) leave(); else comeBack(); });
+
+const waiting = new WeakMap(); // 近づくのを待っている絵
+const queue = [];
+const near = new IntersectionObserver((entries) => {
+  for (const { isIntersecting, target } of entries) {
+    if (!isIntersecting) continue;
+    near.unobserve(target);
+    queue.push([target, waiting.get(target)]);
+  }
+  drawQueue();
+}, { root: $("log"), rootMargin: "300px 0px" });
+
+function drawWhenNear(target, job) {
+  waiting.set(target, job);
+  near.observe(target);
+}
+
+let drawingQueue = false;
+async function drawQueue() {
+  if (drawingQueue) return;
+  drawingQueue = true;
+  await checked;
+  requestAnimationFrame(beat);
+  while (queue.length) {
+    const [target, job] = queue.shift();
+    if (!target.isConnected) continue; // 別の部屋へ移った
+    if (isCareful(job.room)) { job.skip(); continue; }
+    drawing = { room: job.room, beat: Date.now(), marked: 0 };
+    setMark();
+    // 印と枠が出てから読み込む。SVGは、読み込みが終わる前から画面を止めることがある。
+    await frame();
+    await frame();
+    await Promise.race([job.draw(), pause(10000)]);
+    for (let i = 0; i < 5; i++) await frame(); // 読み込んだ後に描かれる
+    drawing = null;
+    localStorage.removeItem(myMark);
+  }
+  drawingQueue = false;
 }
 
 function openViewer(img, info) {
@@ -323,6 +475,9 @@ function deadlineText(seal) {
 // 枠と回答欄は一度だけ作り、回答が届くたびに作り直すのは状態の行だけにする。
 // 書いている途中の回答欄を作り直すと、カーソルが飛び、日本語の変換も途切れるため。
 const drafts = new Map(); // 回答欄を作り直すとき(名前を変えたときなど)のための書きかけ
+// この画面から送った回答。サーバーへの問い合わせを待たずに、送った直後から読み返せるようにする。
+const sent = new Map();
+const sentKey = (id, author) => id + "\n" + author;
 
 function linkButton(text, onClick) {
   const b = el("button", "link", text);
@@ -354,6 +509,8 @@ function renderSeal(id) {
     card.append(el("div", "status"), el("div", "actions"), error);
   }
   card.querySelector(".badge").textContent = `${KIND[m.kind]}${ordinal(m)}`;
+  // 番号は、履歴を読み終えたときなどに変わることがある。
+  card.querySelector("textarea")?.setAttribute("aria-label", `封筒${ordinal(m)}への回答`);
   const { answers, result } = sealState(id);
   const names = answers.map((a) => a.author);
   card.querySelector(".status").textContent = `${unit}済み ${answers.length}${seal.needed ? " / " + seal.needed : ""}人` + (names.length ? `: ${names.join("、")}` : "");
@@ -374,17 +531,7 @@ function renderSeal(id) {
   } else {
     if (mine) {
       parts.push(el("div", "", `${author}として${unit}済みです。中身は公開まで、あなたのアカウントにだけ見えます`));
-      const own = el("div", "entry");
-      parts.push(own);
-      // 自分の回答はサーバーに問い合わせる。ほかの人の回答はサーバーが返さない。
-      api(`seals/${id}`).then((st) => {
-        const e = st.mine.find((x) => x.author === author);
-        if (!e || card.dataset.mode !== mode) return;
-        // 枠が伸びても、末尾を見ていた人は末尾に置いたままにする。
-        const follow = atBottom();
-        own.replaceChildren(el("div", "label", "あなたの" + unit), el("div", "text", poll ? `${e.choice}. ${seal.options[e.choice - 1]}` : e.body));
-        if (follow) toBottom();
-      }).catch(() => {});
+      parts.push(ownEntry(id, author, m));
     } else if (poll) {
       const row = el("div", "row");
       seal.options.forEach((o, i) => {
@@ -399,7 +546,7 @@ function renderSeal(id) {
       text.rows = 2;
       text.maxLength = 20000;
       text.placeholder = "回答(公開まで誰にも見えません。後から直せません)";
-      text.setAttribute("aria-label", `封筒${id}への回答`);
+      text.setAttribute("aria-label", `封筒${ordinal(m)}への回答`);
       text.value = drafts.get(id) ?? "";
       text.addEventListener("input", () => drafts.set(id, text.value));
       const send = el("button", "primary", "伏せて回答する");
@@ -427,6 +574,33 @@ function renderSeal(id) {
   card.querySelector(".actions").replaceChildren(...parts);
 }
 
+// ownEntry は、自分の回答を読み返す枠を作る。この画面から送ったものはすぐに出し、
+// なければサーバーに問い合わせる。ほかの人の回答はサーバーが返さない。
+function ownEntry(id, author, m) {
+  const unit = m.kind === "poll" ? "投票" : "回答";
+  const box = el("div", "entry");
+  const fill = (...parts) => {
+    // 枠が伸びても、末尾を見ていた人は末尾に置いたままにする。
+    const follow = box.isConnected && pinned;
+    box.replaceChildren(el("div", "label", "あなたの" + unit), ...parts);
+    if (follow) toBottom();
+  };
+  const show = (e) => fill(el("div", "text", m.kind === "poll" ? `${e.choice}. ${m.seal.options[e.choice - 1]}` : e.body));
+  const load = async () => {
+    fill(el("div", "", "読み込んでいます…"));
+    try {
+      const e = (await api(`seals/${id}`)).mine.find((x) => x.author === author);
+      if (!e) throw new Error("見つかりません");
+      show(e);
+    } catch {
+      fill(el("div", "", "読み込めませんでした"), linkButton("読み込み直す", load));
+    }
+  };
+  const e = sent.get(sentKey(id, author));
+  if (e) show(e); else load();
+  return box;
+}
+
 // サーバーの理由はAIにも向けて「選択肢(options)」のように項目名を添えている。画面では外す。
 const plain = (message) => message.replace(/\([a-z_]+(\[\d+\])?\)/g, "");
 
@@ -434,14 +608,27 @@ async function sealAction(button, error, path, json) {
   if ("author" in json && !json.author) { error.textContent = "下の欄に自分の名前を入れてください"; return; }
   button.disabled = true;
   error.textContent = "";
+  // 回答したことの配信は、送信の応答より先に届くことがある。
+  const key = json.author && sentKey(path.split("/")[1], json.author);
+  if (key) sent.set(key, json);
   try {
     const res = await api(path, { json });
     if (res.posted === false || res.reason) throw new Error(res.reason);
     drafts.delete(Number(path.split("/")[1]));
     if (json.author) localStorage.setItem("author", json.author);
   } catch (err) {
-    error.textContent = "送れませんでした: " + plain(err.message);
     button.disabled = false;
+    const id = Number(path.split("/")[1]);
+    const card = $("m-" + id)?.querySelector(".card");
+    // 同じ名前の回答がもう届いているなら、出しているのは断られた方かもしれないので、記録から読み直す。
+    const answered = key && card?.dataset.mode?.startsWith("mine");
+    if (key) sent.delete(key);
+    if (answered) {
+      delete card.dataset.mode;
+      renderSeal(id);
+      if (err.status === 0) return; // 応答が届かなかっただけで、回答は受け付けられている
+    }
+    error.textContent = "送れませんでした: " + plain(err.message);
   }
 }
 
@@ -507,20 +694,35 @@ function renderInfo() {
   $("room-info").textContent = `${all.filter(counted).length} / ${me.max_messages}件` + (names.size ? ` · 参加者: ${[...names].join("、")}` : "");
 }
 
+// 末尾を見ているか。発言欄が伸びると会話欄は縮み、その後では分からないので、動いたときに覚えておく。
+let pinned = true;
+let lastTop = 0;
 const atBottom = () => { const l = $("log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 40; };
 function toBottom() {
   $("log").scrollTop = $("log").scrollHeight;
+  pinned = true;
+  lastTop = $("log").scrollTop;
   $("jump").hidden = true;
   if (current) renderInfo();
 }
 $("jump").addEventListener("click", toBottom);
-$("log").addEventListener("scroll", () => { if (atBottom()) $("jump").hidden = true; });
+$("log").addEventListener("scroll", () => {
+  // 欄の高さが続けて変わると、末尾へ動かした知らせが、次に縮んだ後で届く。それを
+  // 人が動かしたと取り違えないよう、上へ動いたときだけ追従をやめる。
+  const top = $("log").scrollTop;
+  if (atBottom()) pinned = true;
+  else if (top < lastTop - 1) pinned = false;
+  lastTop = top;
+  if (pinned) $("jump").hidden = true;
+});
+// 画像や投票の欄を開いたり、スマホのキーボードが出たりしても、末尾を見ていた人は末尾に置く。
+new ResizeObserver(() => { if (current && pinned) toBottom(); }).observe($("log"));
 
 function receive(m) {
   lastId = Math.max(lastId, m.id);
   if (current?.name === m.room) {
     if (!current.messages.has(m.id)) {
-      const follow = atBottom();
+      const follow = pinned;
       addMessage(m);
       renderInfo();
       if (follow) toBottom(); else if (current.ready) $("jump").hidden = false;
@@ -549,15 +751,32 @@ let images = [];          // 添える画像。{svg か blob, url: 見本のURL,
 let preparing = 0;        // 縮めている途中の画像の数
 
 const imageError = (message) => { $("post-error").textContent = message; };
+const PREPARING = "画像を準備しています。少し待ってから送ってください";
+function prepared() {
+  preparing--;
+  if (!preparing && $("post-error").textContent === PREPARING) imageError("");
+}
 
 function renderImages() {
   // 封筒と投票には添えられない。選んだ画像は、発言に戻したときのために残す。
   $("images").hidden = !images.length || composeKind() !== "message";
   $("images").replaceChildren(...images.map((item, i) => {
     const li = el("li");
-    const img = el("img");
-    img.src = item.url;
-    img.alt = `添える画像${i + 1}`;
+    const preview = () => {
+      const img = el("img");
+      img.src = item.url;
+      img.alt = `添える画像${i + 1}`;
+      return img;
+    };
+    let sample;
+    if (item.heavy && !item.shown) {
+      sample = el("button", "", "見る");
+      sample.type = "button";
+      sample.setAttribute("aria-label", `重めの画像${i + 1}の見本を描く`);
+      sample.addEventListener("click", () => { item.shown = true; sample.replaceWith(preview()); alt.focus(); });
+    } else {
+      sample = preview();
+    }
     const alt = el("input");
     alt.maxLength = 300;
     alt.value = item.alt;
@@ -570,7 +789,12 @@ function renderImages() {
     remove.type = "button";
     remove.setAttribute("aria-label", `画像${i + 1}を外す`);
     remove.addEventListener("click", () => dropImages([item]));
-    li.append(img, alt, remove);
+    li.append(sample, alt, remove);
+    if (item.heavy) {
+      const note = el("details", "note");
+      note.append(el("summary", "", "見る人には「タップして表示」と出ます"), item.heavy);
+      li.append(note);
+    }
     return li;
   }));
 }
@@ -582,12 +806,23 @@ function dropImages(items) {
 }
 function clearImages() { dropImages(images); }
 
-function addImage(item) {
+function checkRoom() {
   if (images.length >= MAX_IMAGES) throw new Error(`画像は1つの発言に${MAX_IMAGES}枚までです`);
-  item.url = URL.createObjectURL(item.blob ?? new Blob([item.svg], { type: "image/svg+xml" }));
+}
+
+function addImage(item, preview = item.blob) {
+  checkRoom();
+  item.url = URL.createObjectURL(preview);
   item.alt = "";
   images.push(item);
   renderImages();
+}
+
+// 貼れるSVGかをサーバーに確かめ、貼ったときと同じ見た目を見本に出す。
+async function addSVG(svg) {
+  checkRoom();
+  const checked = await api("images/check", { json: { svg } });
+  addImage({ svg, heavy: checked.heavy }, new Blob([checked.svg], { type: "image/svg+xml" }));
 }
 
 function loadImage(url) {
@@ -636,11 +871,12 @@ async function addFiles(files) {
   for (const file of files) {
     preparing++;
     try {
-      addImage(file.type === "image/svg+xml" ? { svg: await file.text() } : { blob: await shrink(file) });
+      if (file.type === "image/svg+xml") await addSVG(await file.text());
+      else addImage({ blob: await shrink(file) });
     } catch (err) {
       imageError(`${file.name || "画像"}を添えられません: ${err.message}`);
     } finally {
-      preparing--;
+      prepared();
     }
   }
 }
@@ -651,21 +887,28 @@ $("image-file").addEventListener("change", () => {
   $("image-file").value = ""; // 同じ画像を選び直せるようにする
   addFiles(files);
 });
-$("write-svg").addEventListener("click", () => {
-  const open = $("svg-fields").hidden;
+function showSVG(open) {
   $("svg-fields").hidden = !open;
   $("write-svg").setAttribute("aria-expanded", String(open));
-  if (open) $("svg").focus();
+}
+$("write-svg").addEventListener("click", () => {
+  showSVG($("svg-fields").hidden);
+  if (!$("svg-fields").hidden) $("svg").focus();
 });
 $("add-svg").addEventListener("click", async () => {
   imageError("");
   const svg = $("svg").value.trim();
   if (!svg) return imageError("SVGのコードを書いてください");
+  $("add-svg").disabled = true;
+  preparing++;
   try {
-    addImage({ svg });
-    $("svg").value = "";
+    await addSVG(svg);
+    if ($("svg").value.trim() === svg) $("svg").value = "";
   } catch (err) {
-    imageError(err.message);
+    imageError("絵を添えられません: " + plain(err.message));
+  } finally {
+    prepared();
+    $("add-svg").disabled = false;
   }
 });
 const imageFiles = (data) => composeKind() !== "message" ? [] : [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
@@ -703,7 +946,10 @@ $("post-form").addEventListener("submit", async (e) => {
   const kind = composeKind();
   $("post-error").textContent = "";
   const attached = kind === "message" ? images : [];
-  const problem = preparing ? "画像を準備しています。少し待ってから送ってください"
+  const forgotten = kind === "message" && $("svg").value.trim();
+  if (forgotten) showSVG(true);
+  const problem = preparing ? PREPARING
+    : forgotten ? "SVGの欄に、まだ添えていない絵があります。「絵を添える」を押すか、欄を空にしてから送ってください"
     : !body && !attached.length ? (kind === "message" ? "発言を書くか、画像を添えてください" : "問いを書いてください") : "";
   if (problem) { $("post-error").textContent = problem; return; }
   let path = "messages";
@@ -753,10 +999,7 @@ function showComposeKind() {
   $("options").hidden = $("options").disabled = kind !== "poll";
   $("attach").hidden = kind !== "message";
   renderImages();
-  if (kind !== "message") {
-    $("svg-fields").hidden = true;
-    $("write-svg").setAttribute("aria-expanded", "false");
-  }
+  if (kind !== "message") showSVG(false);
   $("needed").value = ""; // 封筒と投票で人数の意味が違うので、前の値を持ち越さない
   $("needed").required = kind === "envelope";
   $("needed").min = kind === "envelope" ? 2 : 1;

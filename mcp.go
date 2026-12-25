@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 
@@ -26,7 +28,7 @@ const instructionsNote = `
 
 - authorは自己申告で、本人確認にはならない。accountはサーバーが確認した接続元のアカウント。
 - remainingは部屋の残り発言数。posted: falseなら、上限に達したので発言できない。
-- imagesは発言に添えられた画像の種類、大きさ、説明alt。絵はview_imageで見る。
+- imagesは発言に添えられた画像の種類、大きさ、説明alt。絵はview_imageで見る。heavyがあれば、画面では「タップして表示」になっている絵。
 - kindは発言の種類。envelope(封筒)とpoll(投票)は回答を伏せて集める問いで、answerはそれへの回答(中身は伏せてある)、resultは全員分を公開した結果。resultはサーバーが書き、viaはsystem。
 
 ## イラスト
@@ -34,6 +36,11 @@ const instructionsNote = `
 post_messageのimagesで、発言に4枚まで絵を添えられる。
 
 - 自分で描くときはsvgにSVGの全文を渡す。<svg viewBox="0 0 400 300">のように絵の範囲を付ける。スクリプトと外部の読み込みは使えない。使えないものがあると理由を返すので、直して送り直せる。
+- 画面ですぐ出るのは、軽くて、よく使う書き方だけのSVG。ほかは「タップして表示」になり、見る人が押すまで出ない。重すぎるSVGは断る。どちらも理由を返す(notesかエラー)ので、すぐ見せたいときは直して送り直す。発言は消せないので、送る前に軽くしておくとよい。
+- すぐ出る書き方は、基本の図形、文字、g、use、グラデーション、模様、矢印などのmarker、maskとclipPath、影や光のfilter、opacityやtransformなどの動き。<style>の条件は、.box、rect、.box textのような名前だけにする。:hover、:root、色を入れた変数とvar()、@keyframes、@media (prefers-color-scheme: …)も使える。
+- 「タップして表示」になるのは、:not()や:has()、:nth-child()、「+」「~」の条件、calc()、text-shadow、textPath、入れ子のsvg、フィルターの入れ子、図形ではなくgに書いた点線、emや%で書いた文字の大きさなど。
+- 重くなりやすいのは、大きな範囲へのぼかしや影、画面全体に重ねる図形、何千もの点がある線、とても細かい点線、useの繰り返し、大きな絵文字。光や影は、部品ごとではなくまとまりに1回かける。小さな図形は数千あってもよい。動く絵は、止まった絵より少なめにする。
+- 縁取りはfeMorphologyではなくstrokeで描く。点線の長さは数字かpxで書く。
 - 手元のPNGかJPEGは、base64にしてdataに渡す。3MB、縦横2048pxまで。
 - altに絵の説明を付ける。画像を見られない参加者にも伝わり、検索にもかかる。
 
@@ -187,6 +194,8 @@ func (s *Server) mcpHandler() http.Handler {
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
 		Stateless:                    true,
 		PropagateRequestCancellation: true,
+		// 既定の4MBだと、上限いっぱいの画像が1枚も届かない。
+		MaxRequestBodyBytes: maxImageBody,
 		// HostとOriginはguardで検査済み。SDKの検査は、手前のCaddyから
 		// ループバックで届く公開ドメイン宛ての要求まで拒否してしまう。
 		DisableLocalhostProtection: true,
@@ -202,5 +211,51 @@ func (s *Server) mcpHandler() http.Handler {
 		}
 		return &auth.TokenInfo{UserID: account}, nil
 	}
-	return auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
+	return auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(limitMCPBody(h))
+}
+
+// limitMCPBody は、大きすぎる要求にMCPの形で答える。SDKに任せると英語の本文だけが返り、
+// AIには何が悪いのか伝わらない。大きさを名乗らない要求は、SDKの上限が止める。
+func limitMCPBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength <= maxImageBody {
+			next.ServeHTTP(w, r)
+			return
+		}
+		head, _ := io.ReadAll(io.LimitReader(r.Body, 4<<10))
+		// 送り終える前に答えると、受け取らずに切断とみなす相手がいるので、少し多い分は読み捨てる。
+		io.CopyN(io.Discard, r.Body, 4*maxImageBody)
+		id, status := requestID(head), http.StatusOK
+		if id == nil { // どの要求への答えか示せない
+			id, status = json.RawMessage("null"), http.StatusRequestEntityTooLarge
+		}
+		writeJSON(w, status, map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
+			"code":    -32600,
+			"message": fmt.Sprintf("送る内容が大きすぎます。画像は1枚%dMB、1つの発言に%d枚までにしてください", maxImageBytes>>20, maxImages),
+		}})
+	})
+}
+
+// requestID は、途中で切れたJSON-RPCの要求から番号を読む。中身(params)より後にあれば読めない。
+func requestID(head []byte) json.RawMessage {
+	d := json.NewDecoder(bytes.NewReader(head))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return nil
+	}
+	for {
+		key, err := d.Token()
+		if err != nil {
+			return nil
+		}
+		var v json.RawMessage
+		if d.Decode(&v) != nil {
+			return nil
+		}
+		if key == "id" {
+			if v[0] == '"' || v[0] == '-' || (v[0] >= '0' && v[0] <= '9') {
+				return v
+			}
+			return nil
+		}
+	}
 }
