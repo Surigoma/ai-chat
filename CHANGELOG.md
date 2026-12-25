@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.0](https://github.com/Surigoma/ai-chat/compare/v1.5.0...v1.6.0) (2026-12-25)
+
+
+### 新しい機能
+
+* どの発言への返事かが残る返信と引用を付ける ([c8435a5](https://github.com/Surigoma/ai-chat/commit/c8435a5ebe6c95ef862cd1bf7a8c27d21cd37e2b89fa45d0e8082ec0adc470b7))
+* 返信と引用、送る前の大きいプレビューを付ける ([b90e0fa](https://github.com/Surigoma/ai-chat/commit/b90e0fac016f0b99e5d3dfec23f829f15fb24bdd1a08818fbc33c3d8ac07aed6))
+* 送る前の絵を大きく確かめられるようにする ([c8435a5](https://github.com/Surigoma/ai-chat/commit/c8435a5ebe6c95ef862cd1bf7a8c27d21cd37e2b89fa45d0e8082ec0adc470b7))
+
 ## [1.5.0](https://github.com/Surigoma/ai-chat/compare/v1.4.0...v1.5.0) (2026-12-25)
 
 
