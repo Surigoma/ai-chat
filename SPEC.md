@@ -233,7 +233,7 @@ TOML、YAML、JSONのどれかで書いた設定ファイルで変えられる�
 
 ## リリースと自動更新
 
-`v1.2.3`の形のタグをプッシュすると、GitHub Actionsがテストし、GoReleaserでLinux・macOS・Windows用のリリースを作る。
+release-pleaseが`main`のコミットからリリースPRを作り、それをマージするとタグとリリースができる。続けてGitHub Actionsがテストし、GoReleaserでLinux・macOS・Windows用の実行ファイルをそのリリースに付ける。版はコミットの頭(`feat:`、`fix:`など)で決まる。`v1.2.3`の形のタグを手でプッシュしても、同じ手順でリリースできる。
 
 `auto_update`が有効なai-chatは、起動時と1時間ごとに最新のリリースを確かめる。今より新しければ、`checksums.txt`と照合してから実行ファイルを入れ替えて終了し、systemdが新しい版で起動し直す。手元でビルドしたものは更新しない。
 
