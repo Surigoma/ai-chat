@@ -47,6 +47,7 @@ var svgCases = map[string][]struct{ name, body string }{
 		{"64×64のドット絵", repeat(4096, `<rect x="0" y="0" width="16" height="16" fill="#aabbcc"/>`)},
 		{"3,500本の地図", repeat(3500, `<path d="M0 0L10 10" stroke="#333"/>`)},
 		{"描画ソフトの2,200本の線", repeat(2200, curve)},
+		{"説明の長い図", `<style>text{font:14px sans-serif}</style>` + repeat(40, `<text x="9" y="%0" font-size="14">画面の説明を書いた、すこし長めの文です。もう少し続きます。</text>`)},
 		{"簡単な絵", `<rect width="1000" height="1000" fill="#def"/><circle cx="500" cy="500" r="200"/><text x="9" y="9">こんにちは</text>`},
 		{"光る星が30個の夜空", glowFilter + repeat(30, `<circle cx="%" cy="5" r="2" filter="url(#f)"/>`)},
 		{"まとめて光らせた星が300個", glowFilter + `<g filter="url(#f)">` + repeat(300, `<circle cx="%" cy="5" r="2"/>`) + `</g>`},
@@ -72,6 +73,8 @@ var svgCases = map[string][]struct{ name, body string }{
 	},
 	"タップして表示": {
 		{"大きな影つきのカード60枚", shadowFilter + repeat(60, `<g filter="url(#f)"><rect width="900" height="600"/></g>`)},
+		{"画面いっぱいの文字を4,000字重ねる", `<text font-size="1000" letter-spacing="-1000">` + repeat(4000, "■") + `</text>`},
+		{"文字を親のemで大きくする", `<g style="font-size:99em"><text>` + repeat(4000, "■") + `</text></g>`},
 		{"全面の四角を4,000枚", repeat(4000, `<rect width="1000" height="1000"/>`)},
 		{"拡大した細かい絵", `<g transform="scale(1.5)">` + repeat(3500, `<path d="M0 0L10 10"/>`) + `</g>`},
 		{"3,500本の地図に点滅を1つ", repeat(3500, `<path d="M0 0L10 10" stroke="#333"/>`) + `<circle r="5"><animate attributeName="opacity" values="1;0" dur="1s"/></circle>`},
@@ -216,4 +219,31 @@ func TestSVGDashErrors(t *testing.T) {
 			t.Errorf("%q: 受け取るはず: %+v %v", v, info, err)
 		}
 	}
+}
+
+// どんな入力でも、落ちず、長く止まらず、書き直したものは同じ判定になる。
+func FuzzCleanSVG(f *testing.F) {
+	for _, cases := range svgCases {
+		for _, c := range cases {
+			if len(c.body) < 2000 {
+				f.Add(svgCase(c.body))
+			}
+		}
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		start := time.Now()
+		out, info, err := cleanSVG(s)
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%v かかった", d)
+		}
+		if err != nil {
+			return
+		}
+		if len(out) > maxSVGLen {
+			return
+		}
+		if _, again, err := cleanSVG(string(out)); err != nil || (again.heavy == "") != (info.heavy == "") {
+			t.Errorf("書き直すと判定が変わる: %+v %+v %v", info, again, err)
+		}
+	})
 }

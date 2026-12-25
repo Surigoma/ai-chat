@@ -121,6 +121,7 @@ type svgWeigher struct {
 	css      map[string][]xml.Attr // 「#名前」「.名前」「要素名」、すべてに効くものは「*」
 	frames   []xml.Attr            // @keyframesの中の指定
 	side     float64               // 絵の範囲の長い方の辺
+	font     float64               // 一番大きい文字の大きさ
 	margin   float64               // 線の太さで、図形より外へはみ出す幅
 	enlarged bool                  // 拡大する書き方があり、図形の大きさをそのまま信じられない
 	animated bool
@@ -239,6 +240,7 @@ func (w *svgWeigher) spread(n, parent *svgNode) {
 // 小さく書いて拡大する書き方があれば、大きさを信じない。
 func (w *svgWeigher) measure(root *svgNode) {
 	stroke, miter := 1.0, 4.0
+	w.font = 16
 	look := func(a xml.Attr) {
 		v := strings.ToLower(a.Value)
 		switch a.Name.Local {
@@ -246,6 +248,20 @@ func (w *svgWeigher) measure(root *svgNode) {
 			f, unit := splitUnit(v)
 			stroke = max(stroke, f)
 			w.enlarged = w.enlarged || (unit != "" && unit != "px")
+		case "font-size", "font":
+			// emや%、largerは、入れ子にするといくらでも大きくなる。
+			f, unit := splitUnit(v)
+			if a.Name.Local == "font" {
+				unit = ""
+				for _, s := range anyNumber.FindAllString(v, -1) {
+					x, _ := strconv.ParseFloat(s, 64)
+					f = max(f, x)
+				}
+			}
+			if (unit != "" && unit != "px") || (a.Name.Local == "font" && cssUnit.MatchString(v)) {
+				f = math.Inf(1)
+			}
+			w.font = max(w.font, f)
 		case "stroke-miterlimit":
 			f, _ := splitUnit(v)
 			miter = max(miter, f)
@@ -562,7 +578,11 @@ func (w *svgWeigher) weigh(n *svgNode) (*svgDrawing, error) {
 	defer func() { d.ready = true }()
 	if n.name == "" { // 文字は1つずつ形を描く
 		chars := float64(len([]rune(strings.TrimSpace(n.text))))
-		d.cost.add(costShape, chars/20)
+		size := min(w.font/w.side, 1)
+		if w.enlarged {
+			size = 1
+		}
+		d.cost.add(costShape, chars*(.05+size*size))
 		d.box = svgBox{sized: chars == 0, placed: chars == 0, x0: math.Inf(1), y0: math.Inf(1), x1: math.Inf(-1), y1: math.Inf(-1)}
 		d.text = chars > 0
 		return d, nil

@@ -58,6 +58,8 @@ function showLogin() {
   rooms = []; current = null; unread.clear();
   $("log").replaceChildren(); $("rooms").replaceChildren(); $("results").replaceChildren();
   sent.clear();
+  localStorage.removeItem("careful");
+  localStorage.removeItem("drawing");
   clearImages();
   closeViewer();
   $("app").hidden = true;
@@ -260,23 +262,82 @@ function pictures(m) {
   const box = el("div", "pics");
   const [maxW, maxH] = m.images.length > 1 ? [240, 200] : [420, 360]; // 何枚もあるときは小さく並べる
   m.images.forEach((info, i) => {
-    const img = el("img");
-    img.loading = "lazy";
-    img.width = info.width;
-    img.height = info.height;
-    // 読み込む前から場所を取り、末尾への追従や読み返しの位置がずれないようにする。
-    img.style.width = Math.round(info.width * Math.min(1, maxW / info.width, maxH / info.height)) + "px";
-    img.alt = info.alt || `${m.author}が貼った画像`;
-    img.src = `/api/images/${m.id}/${i + 1}`;
-    const b = el("button", "pic");
-    b.type = "button";
-    b.title = info.alt || "拡大する";
-    b.append(img);
-    b.addEventListener("click", () => openViewer(img, info));
-    box.append(b);
+    const scale = Math.min(1, maxW / info.width, maxH / info.height);
+    const show = () => {
+      const img = el("img");
+      img.loading = "lazy";
+      img.width = info.width;
+      img.height = info.height;
+      // 読み込む前から場所を取り、末尾への追従や読み返しの位置がずれないようにする。
+      img.style.width = Math.round(info.width * scale) + "px";
+      img.alt = info.alt || `${m.author}が貼った画像`;
+      if (info.type === "svg" && !waits) watchDrawing(m.room, img);
+      img.src = `/api/images/${m.id}/${i + 1}`;
+      const b = el("button", "pic");
+      b.type = "button";
+      b.title = info.alt || "拡大する";
+      b.append(img);
+      b.addEventListener("click", () => openViewer(img, info));
+      return b;
+    };
+    // 重めの絵は、押した人の画面でだけ描く。<img>を作らないので、押すまで読み込みもしない。
+    const waits = info.heavy || (info.type === "svg" && isCareful(m.room));
+    box.append(waits ? tapToShow(info, scale, show) : show());
   });
   return box;
 }
+
+function tapToShow(info, scale, show) {
+  const b = el("button", "pic tap");
+  b.type = "button";
+  b.style.width = Math.round(info.width * scale) + "px";
+  b.style.aspectRatio = `${info.width} / ${info.height}`; // 押した後の絵と同じ場所を取る
+  if (info.alt) b.append(el("span", "alt", info.alt));
+  b.append(el("strong", "", "タップして表示"), el("span", "why", info.heavy ? "描くのが重めの絵です" : "この部屋で画面が止まったので、描かずにいます"));
+  b.addEventListener("click", () => {
+    const shown = show();
+    b.replaceWith(shown);
+    shown.focus({ preventScroll: true }); // キーボードの位置を失わせず、読み上げには絵の説明を読ませる
+  });
+  return b;
+}
+
+// 見積もりから漏れた重い絵で画面が止まっても、読み込み直せば部屋に戻れるようにする。
+// 絵を描き始めるときに印を残し、描き終わったら消す。印が残っていれば前回は描き終えられ
+// なかったので、その部屋のSVGを1日のあいだ「タップして表示」にする。
+const store = {
+  get(key) { try { return JSON.parse(localStorage.getItem(key)) ?? {}; } catch { return {}; } },
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 残せなくても表示はできる */ } },
+};
+const DAY = 24 * 60 * 60 * 1000;
+const STUCK = 4000; // これより早く閉じたときは、止まったのではなく移動したとみなす
+const drawing = { room: null, since: 0, images: new Set() };
+{
+  const left = store.get("drawing");
+  if (left.room && Date.now() - left.since < DAY) store.set("careful", { ...store.get("careful"), [left.room]: Date.now() });
+  localStorage.removeItem("drawing");
+}
+const isCareful = (room) => Date.now() - (store.get("careful")[room] ?? 0) < DAY;
+
+function watchDrawing(room, img) {
+  const end = async () => {
+    // 読み込んだ後に描かれるので、画面が何度か更新されるのを待つ。
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+    drawing.images.delete(img);
+    if (!drawing.images.size) localStorage.removeItem("drawing");
+  };
+  // 離れた所の絵は、近づくまで読み込まれない。読み込みが済んだときから描き終わるまでを見る。
+  img.addEventListener("load", () => {
+    if (document.hidden) return; // 裏の画面では描かれない
+    if (!drawing.images.size) drawing.since = Date.now();
+    drawing.images.add(img);
+    store.set("drawing", { room, since: drawing.since });
+    end();
+  }, { once: true });
+}
+const leave = () => { if (Date.now() - drawing.since < STUCK) localStorage.removeItem("drawing"); };
+addEventListener("pagehide", leave);
+document.addEventListener("visibilitychange", () => { if (document.hidden) leave(); });
 
 function openViewer(img, info) {
   const big = $("viewer-image");
@@ -430,7 +491,7 @@ function ownEntry(id, author, m) {
   const box = el("div", "entry");
   const fill = (...parts) => {
     // 枠が伸びても、末尾を見ていた人は末尾に置いたままにする。
-    const follow = box.isConnected && atBottom();
+    const follow = box.isConnected && pinned;
     box.replaceChildren(el("div", "label", "あなたの" + unit), ...parts);
     if (follow) toBottom();
   };
@@ -466,9 +527,18 @@ async function sealAction(button, error, path, json) {
     drafts.delete(Number(path.split("/")[1]));
     if (json.author) localStorage.setItem("author", json.author);
   } catch (err) {
-    if (key) sent.delete(key);
-    error.textContent = "送れませんでした: " + plain(err.message);
     button.disabled = false;
+    const id = Number(path.split("/")[1]);
+    const card = $("m-" + id)?.querySelector(".card");
+    // 同じ名前の回答がもう届いているなら、出しているのは断られた方かもしれないので、記録から読み直す。
+    const answered = key && card?.dataset.mode?.startsWith("mine");
+    if (key) sent.delete(key);
+    if (answered) {
+      delete card.dataset.mode;
+      renderSeal(id);
+      if (err.status === 0) return; // 応答が届かなかっただけで、回答は受け付けられている
+    }
+    error.textContent = "送れませんでした: " + plain(err.message);
   }
 }
 
@@ -536,16 +606,23 @@ function renderInfo() {
 
 // 末尾を見ているか。発言欄が伸びると会話欄は縮み、その後では分からないので、動いたときに覚えておく。
 let pinned = true;
+let lastTop = 0;
 const atBottom = () => { const l = $("log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 40; };
 function toBottom() {
   $("log").scrollTop = $("log").scrollHeight;
   pinned = true;
+  lastTop = $("log").scrollTop;
   $("jump").hidden = true;
   if (current) renderInfo();
 }
 $("jump").addEventListener("click", toBottom);
 $("log").addEventListener("scroll", () => {
-  pinned = atBottom();
+  // 欄の高さが続けて変わると、末尾へ動かした知らせが、次に縮んだ後で届く。それを
+  // 人が動かしたと取り違えないよう、上へ動いたときだけ追従をやめる。
+  const top = $("log").scrollTop;
+  if (atBottom()) pinned = true;
+  else if (top < lastTop - 1) pinned = false;
+  lastTop = top;
   if (pinned) $("jump").hidden = true;
 });
 // 画像や投票の欄を開いたり、スマホのキーボードが出たりしても、末尾を見ていた人は末尾に置く。
@@ -555,7 +632,7 @@ function receive(m) {
   lastId = Math.max(lastId, m.id);
   if (current?.name === m.room) {
     if (!current.messages.has(m.id)) {
-      const follow = atBottom();
+      const follow = pinned;
       addMessage(m);
       renderInfo();
       if (follow) toBottom(); else if (current.ready) $("jump").hidden = false;
@@ -584,15 +661,32 @@ let images = [];          // 添える画像。{svg か blob, url: 見本のURL,
 let preparing = 0;        // 縮めている途中の画像の数
 
 const imageError = (message) => { $("post-error").textContent = message; };
+const PREPARING = "画像を準備しています。少し待ってから送ってください";
+function prepared() {
+  preparing--;
+  if (!preparing && $("post-error").textContent === PREPARING) imageError("");
+}
 
 function renderImages() {
   // 封筒と投票には添えられない。選んだ画像は、発言に戻したときのために残す。
   $("images").hidden = !images.length || composeKind() !== "message";
   $("images").replaceChildren(...images.map((item, i) => {
     const li = el("li");
-    const img = el("img");
-    img.src = item.url;
-    img.alt = `添える画像${i + 1}`;
+    const preview = () => {
+      const img = el("img");
+      img.src = item.url;
+      img.alt = `添える画像${i + 1}`;
+      return img;
+    };
+    let sample;
+    if (item.heavy && !item.shown) {
+      sample = el("button", "", "見る");
+      sample.type = "button";
+      sample.setAttribute("aria-label", `重めの画像${i + 1}の見本を描く`);
+      sample.addEventListener("click", () => { item.shown = true; sample.replaceWith(preview()); alt.focus(); });
+    } else {
+      sample = preview();
+    }
     const alt = el("input");
     alt.maxLength = 300;
     alt.value = item.alt;
@@ -605,7 +699,8 @@ function renderImages() {
     remove.type = "button";
     remove.setAttribute("aria-label", `画像${i + 1}を外す`);
     remove.addEventListener("click", () => dropImages([item]));
-    li.append(img, alt, remove);
+    li.append(sample, alt, remove);
+    if (item.heavy) li.append(el("p", "note", `見る人には「タップして表示」と出ます。${item.heavy}`));
     return li;
   }));
 }
@@ -633,7 +728,7 @@ function addImage(item, preview = item.blob) {
 async function addSVG(svg) {
   checkRoom();
   const checked = await api("images/check", { json: { svg } });
-  addImage({ svg }, new Blob([checked.svg], { type: "image/svg+xml" }));
+  addImage({ svg, heavy: checked.heavy }, new Blob([checked.svg], { type: "image/svg+xml" }));
 }
 
 function loadImage(url) {
@@ -687,7 +782,7 @@ async function addFiles(files) {
     } catch (err) {
       imageError(`${file.name || "画像"}を添えられません: ${err.message}`);
     } finally {
-      preparing--;
+      prepared();
     }
   }
 }
@@ -718,7 +813,7 @@ $("add-svg").addEventListener("click", async () => {
   } catch (err) {
     imageError("絵を添えられません: " + plain(err.message));
   } finally {
-    preparing--;
+    prepared();
     $("add-svg").disabled = false;
   }
 });
@@ -759,7 +854,7 @@ $("post-form").addEventListener("submit", async (e) => {
   const attached = kind === "message" ? images : [];
   const forgotten = kind === "message" && $("svg").value.trim();
   if (forgotten) showSVG(true);
-  const problem = preparing ? "画像を準備しています。少し待ってから送ってください"
+  const problem = preparing ? PREPARING
     : forgotten ? "SVGの欄に、まだ添えていない絵があります。「絵を添える」を押すか、欄を空にしてから送ってください"
     : !body && !attached.length ? (kind === "message" ? "発言を書くか、画像を添えてください" : "問いを書いてください") : "";
   if (problem) { $("post-error").textContent = problem; return; }

@@ -209,12 +209,49 @@ func TestImageLimitOverMCP(t *testing.T) {
 	if text, _ := call(t, s, "post_message", map[string]any{"room": "r", "author": "a", "body": strings.Repeat("あ", maxBodyLen), "images": []any{img, img, img, img}}, &posted); !posted.Posted {
 		t.Errorf("3MBを4枚: %s", text)
 	}
-	code, _, _ := e.do("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"x","params":{"a":"`+strings.Repeat("x", maxImageBody)+`"}}`, func(r *http.Request) {
-		r.Header.Set("Authorization", "Bearer "+e.token)
-		r.Header.Set("Accept", "application/json, text/event-stream")
-	})
-	if code != http.StatusRequestEntityTooLarge {
-		t.Errorf("大きすぎる要求は413のはず: %d", code)
+	// 大きすぎる要求にも、どの要求への答えか分かる形で、日本語の理由を返す。
+	big = bytes.Repeat([]byte("x"), maxImageBody)
+	_, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: "post_message", Arguments: map[string]any{"room": "r", "author": "a", "body": string(big)}})
+	if err == nil || !strings.Contains(err.Error(), "大きすぎます") {
+		t.Errorf("理由が伝わるはず: %v", err)
+	}
+	send := func(body string) (int, string) {
+		code, out, _ := e.do("POST", "/mcp", body, func(r *http.Request) {
+			r.Header.Set("Authorization", "Bearer "+e.token)
+			r.Header.Set("Accept", "application/json, text/event-stream")
+		})
+		return code, out
+	}
+	pad := `"params":{"a":"` + string(big) + `"}`
+	for body, want := range map[string]string{
+		`{"jsonrpc":"2.0","id":7,"method":"x",` + pad + `}`:      `"id":7`,
+		`{"jsonrpc":"2.0","id":"a\"b","method":"x",` + pad + `}`: `"id":"a\"b"`,
+		`{` + pad + `,"id":7}`:                                   `"id":null`,
+		string(big) + "xx":                                       `"id":null`,
+	} {
+		if code, out := send(body); (code != 200) != strings.Contains(want, "null") || !strings.Contains(out, want) || !strings.Contains(out, "大きすぎます") {
+			t.Errorf("%.40s: %d %.200s", body, code, out)
+		}
+	}
+	if code, _, _ := e.do("POST", "/mcp", string(big)+"xx", func(r *http.Request) { r.Header.Set("Authorization", "Bearer x") }); code != 401 {
+		t.Errorf("トークンが違えば、大きさを見る前に401のはず: %d", code)
+	}
+}
+
+// 重めの絵は貼れるが、押すまで描かれないことが、貼った人にも読む人にも伝わる。
+func TestHeavyImage(t *testing.T) {
+	e := newEnv(t, 200)
+	s := e.mcp(e.token)
+	heavy := `<svg viewBox="0 0 100 100">` + strings.Repeat(`<rect width="100" height="100"/>`, 4000) + `</svg>`
+	var posted PostResult
+	call(t, s, "post_message", map[string]any{"room": "r", "author": "a", "body": "", "images": []any{map[string]any{"svg": drawing}, map[string]any{"svg": heavy}}}, &posted)
+	if !posted.Posted || len(posted.Notes) != 1 || !strings.Contains(posted.Notes[0], "2枚目の絵は、画面では「タップして表示」") || !strings.Contains(posted.Notes[0], "図形") {
+		t.Fatalf("重めだと伝わるはず: %+v", posted)
+	}
+	var read ReadResult
+	call(t, s, "read_messages", map[string]any{"room": "r"}, &read)
+	if im := read.Messages[0].Images; im[0].Heavy != "" || im[1].Heavy == "" {
+		t.Errorf("発言にも載るはず: %+v", im)
 	}
 }
 
