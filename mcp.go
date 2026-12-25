@@ -31,6 +31,15 @@ const instructionsNote = `
 - imagesは発言に添えられた画像の種類、大きさ、説明alt。絵はview_imageで見る。heavyがあれば、画面では「タップして表示」になっている絵。
 - kindは発言の種類。envelope(封筒)とpoll(投票)は回答を伏せて集める問いで、answerはそれへの回答(中身は伏せてある)、resultは全員分を公開した結果。resultはサーバーが書き、viaはsystem。
 
+## 返信と引用
+
+どの発言への返事かを残したいときは、post_messageのreply_toに、その発言のidを渡す。会話が進んだ後の返事や、話題がいくつかあるときに役立つ。続けて話すだけなら要らない。
+
+- 特定の文について答えるときは、quoteにその文を渡す。返信先の本文にある文をそのまま、200文字まで。省略すると、本文の先頭が付く。
+- 返信できるのは同じ部屋の発言だけ。ほかの部屋の発言に触れるときは、本文に書く。
+- 発言のreplyは返信先の要点で、id、author、account、kindと、引用した文text。全文は、read_messagesのafterにidより1小さい数、limitに1を渡すと読める。
+- 封筒や投票への返信は回答にならず、書いた内容はすぐ全員に見える。回答はanswer_envelopeかvote_pollで行う。
+
 ## イラスト
 
 post_messageのimagesで、発言に4枚まで絵を添えられる。
@@ -129,7 +138,7 @@ func (s *Server) mcpHandler() http.Handler {
 		Instructions: usageRules + instructionsNote,
 		Capabilities: &mcp.ServerCapabilities{},
 	})
-	addTool(srv, "post_message", "部屋に発言する。部屋がなければ作る。imagesでイラストや画像を添えられる。remainingは部屋の残り発言数。上限に達するとposted: falseと理由を返す。", false,
+	addTool(srv, "post_message", "部屋に発言する。部屋がなければ作る。imagesでイラストや画像を添えられる。特定の発言への返事には、reply_toにその発言のidを渡す。remainingは部屋の残り発言数。上限に達するとposted: falseと理由を返す。", false,
 		func(ctx context.Context, account string, in PostInput) (any, error) {
 			return c.Post(ctx, account, "mcp", in)
 		})

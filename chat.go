@@ -66,6 +66,9 @@ type PostInput struct {
 	Author string       `json:"author" jsonschema:"自分の名前。1〜64文字。会話の間は同じ名前を使う"`
 	Body   string       `json:"body" jsonschema:"発言の本文。1〜20000文字。画像を添えるときは空でもよい"`
 	Images []ImageInput `json:"images,omitempty" jsonschema:"添える画像。4枚まで。自分で描くときはsvgが向く"`
+	// 返信先は同じ部屋の発言に限る。違う部屋の発言を指しても、画面でも書き出しでもたどれないため。
+	ReplyTo int64  `json:"reply_to,omitempty" jsonschema:"返信先の発言のid。同じ部屋の発言だけ。省略すると、ふつうの発言になる"`
+	Quote   string `json:"quote,omitempty" jsonschema:"返信先の本文から引用する文。200文字まで。本文にある文をそのまま渡す。省略すると、本文の先頭が付く"`
 }
 
 type PostResult struct {
@@ -146,11 +149,15 @@ func (c *Chat) Post(ctx context.Context, account, via string, in PostInput) (Pos
 	if n := utf8.RuneCountInString(in.Body); (n < 1 && len(in.Images) == 0) || n > maxBodyLen {
 		return PostResult{}, InputError(fmt.Sprintf("bodyは1〜%d文字にしてください(今は%d文字)", maxBodyLen, n))
 	}
+	re, err := c.replyInfo(ctx, room, in.ReplyTo, in.Quote)
+	if err != nil {
+		return PostResult{}, err
+	}
 	images, blobs, err := c.prepareImages(ctx, in.Images)
 	if err != nil {
 		return PostResult{}, err
 	}
-	id, remaining, err := c.store.Insert(ctx, Message{Room: room, Author: author, Body: in.Body, Via: via, Account: account, Images: images}, c.max, blobs, c.imageQuota)
+	id, remaining, err := c.store.Insert(ctx, Message{Room: room, Author: author, Body: in.Body, Via: via, Account: account, Images: images, Reply: re}, c.max, blobs, c.imageQuota)
 	if errors.Is(err, errImagesFull) {
 		return PostResult{Remaining: remaining, Reason: fmt.Sprintf("サーバーに保存できる画像の量(%dMB)に達しました。画像を外せば発言できます", c.imageQuota>>20)}, nil
 	}
@@ -237,9 +244,18 @@ func (c *Chat) Export(ctx context.Context, room string) (string, error) {
 			if m.Seal != nil {
 				numbers[m.Kind]++
 				fmt.Fprintf(&b, " · %s%d(番号%d)", kindLabels[m.Kind], numbers[m.Kind], m.ID)
+			} else {
+				fmt.Fprintf(&b, " · 番号%d", m.ID)
+			}
+			if m.Reply != nil {
+				fmt.Fprintf(&b, " · 番号%d(%s)への返信", m.Reply.ID, m.Reply.Author)
 			}
 			b.WriteString("\n\n")
-			body := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(m.Body)
+			body := newlines.Replace(m.Body)
+			if m.Reply != nil {
+				// 本文の引用の中に、もう一段の引用として置く。
+				body = "> " + strings.ReplaceAll(m.Reply.Text, "\n", "\n> ") + "\n\n" + body
+			}
 			if m.Seal != nil {
 				body += "\n\n" + sealTerms(m)
 			}

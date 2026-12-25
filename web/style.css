@@ -66,18 +66,35 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 .msg .who { font-size: 14px; font-weight: 700; color: light-dark(hsl(var(--hue) 65% 30%), hsl(var(--hue) 60% 74%)); overflow-wrap: anywhere; }
 .msg .text { padding: 8px 12px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; background: light-dark(hsl(var(--hue) 45% 92%), hsl(var(--hue) 22% 20%)); }
 .msg.hit > .text, .msg.hit > .pics, .msg.hit > .card { outline: 2px solid var(--accent); outline-offset: 2px; }
+.msg .reply { padding: 1px 8px; border-color: transparent; color: var(--accent); font-size: 12.5px; }
+.msg .reply:hover, .msg .reply:focus-visible { border-color: var(--line); }
+@media (pointer: coarse) { .msg .reply { padding: 5px 12px; } }
+/* 返信先を示す行。線の色は返信先の発言者の色 */
+.quoted { display: block; width: fit-content; max-width: 100%; margin: 2px 0 4px; padding: 2px 10px; border: 0; border-left: 3px solid light-dark(hsl(var(--hue) 45% 60%), hsl(var(--hue) 40% 50%)); border-radius: 0 6px 6px 0; color: var(--muted); font-size: 13px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.quoted .who { font-size: 13px; }
+.quoted .words { display: block; }
 #jump { position: absolute; right: 20px; bottom: calc(var(--form-h, 170px) + 12px); background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 #post-form { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; gap: 8px; align-items: end; padding: 12px 16px; border-top: 1px solid var(--line); }
 #post-form textarea { resize: vertical; max-height: 40dvh; }
-#post-form .error, .tools, #svg-fields, #images, .seal-fields { grid-column: 1 / -1; }
+#post-form .error, .tools, #svg-fields, #images, .seal-fields, #reply { grid-column: 1 / -1; }
 .tools { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between; }
 #attach { display: flex; gap: 6px; }
-#attach button, #svg-fields button, #images button { padding: 3px 10px; font-size: 13px; }
+#attach button, #svg-fields button, #images button, #reply button { padding: 3px 10px; font-size: 13px; }
 #svg-fields { display: grid; gap: 6px; justify-items: end; }
+#svg-fields .row { display: flex; gap: 6px; }
+#reply { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding-left: 10px; border-left: 3px solid var(--accent); font-size: 13px; }
+#reply-to { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reply-who { font-weight: 600; }
+#reply-text { color: var(--muted); }
+#reply-note { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
+#reply-note:empty { display: none; }
 #svg { font-family: ui-monospace, monospace; }
 #images { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; max-height: 30dvh; overflow-y: auto; }
-#images li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
-#images img { width: 48px; height: 48px; object-fit: contain; }
+#images li { display: grid; grid-template-columns: 50px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+#images img { display: block; width: 48px; height: 48px; object-fit: contain; }
+#images .sample { position: relative; min-width: 50px; min-height: 50px; padding: 0; overflow: hidden; }
+#images .sample:has(img) { cursor: zoom-in; }
+#images .sample:has(img)::after { content: "拡大"; position: absolute; inset: auto 0 0; background: rgb(0 0 0 / .65); color: #fff; font-size: 10px; line-height: 1.4; }
 .kinds { display: flex; gap: 14px; font-size: 13px; color: var(--muted); }
 .kinds label, .seal-fields label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .kinds input { width: auto; }
@@ -100,7 +117,6 @@ select { font: inherit; color: inherit; padding: 5px 8px; background: var(--pane
 .tap .why { color: var(--muted); font-size: 12.5px; }
 #images .note { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
 #images .note summary { cursor: pointer; }
-#images li > button:first-child { padding-inline: 0; }
 /* 画面いっぱいの幕の中央に置く。枠を中身の大きさに合わせる指定は、ブラウザによって枠が伸びる */
 #viewer { width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 12px; border: 0; background: rgb(0 0 0 / .85); color: #fff; }
 #viewer[open] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
@@ -108,10 +124,12 @@ select { font: inherit; color: inherit; padding: 5px 8px; background: var(--pane
 #viewer > * { flex: none; }
 /* 説明は20dvhまで。残りの80pxは余白、すき間、「閉じる」の分 */
 #viewer img { max-width: 100%; max-height: calc(80dvh - 80px); width: auto; height: auto; }
-#viewer p { max-width: min(720px, 100%); max-height: 20dvh; overflow-y: auto; font-size: 13px; overflow-wrap: anywhere; }
+#viewer p { max-width: min(720px, 100%); max-height: 20dvh; overflow-y: auto; font-size: 13px; white-space: pre-line; overflow-wrap: anywhere; }
+#viewer-tap:empty { display: none; }
+#viewer-tap { max-width: 100%; color: var(--text); }
 #viewer p:empty { display: none; }
-#viewer button { border-color: #fff; }
-#viewer button:hover { background: rgb(255 255 255 / .2); }
+#viewer-close { border-color: #fff; }
+#viewer-close:hover { background: rgb(255 255 255 / .2); }
 
 /* 封筒と投票 */
 .card { overflow-wrap: anywhere; min-width: 0; margin-top: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); display: grid; gap: 6px; font-size: 14px; }
@@ -140,12 +158,14 @@ select { font: inherit; color: inherit; padding: 5px 8px; background: var(--pane
   .seal-fields, #svg-fields { grid-row: 2; }
   #images { grid-row: 3; }
   #author, #post-form > button { grid-row: 4; }
-  #body { grid-column: 1 / -1; grid-row: 5; }
+  #reply { grid-row: 5; }
+  #body { grid-column: 1 / -1; grid-row: 6; }
 }
 /* 背の低い画面では、添える画像の欄を2枚分までにして、会話が見える高さを残す */
 @media (max-height: 700px) {
   #images { max-height: 88px; }
-  #images li { grid-template-columns: 36px minmax(0, 1fr) auto; }
+  #images li { grid-template-columns: 38px minmax(0, 1fr) auto; }
   #images img { width: 36px; height: 36px; }
+  #images .sample { min-width: 38px; min-height: 38px; }
   #svg, #body { max-height: 5em; }
 }
