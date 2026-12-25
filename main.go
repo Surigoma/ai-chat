@@ -126,6 +126,7 @@ func runServer(cfg Config) error {
 		return err
 	}
 	chat := NewChat(store, cfg.MaxMessages)
+	chat.imageQuota = int64(cfg.MaxImageMB) << 20
 	srv := &http.Server{
 		Handler:           NewServer(store, chat, cfg.Addr, cfg.Domain).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,

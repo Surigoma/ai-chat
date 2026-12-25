@@ -55,11 +55,23 @@
       <div id="log" tabindex="0" role="log" aria-label="会話"></div>
       <button id="jump" type="button" hidden>新着あり ↓</button>
       <form id="post-form">
-        <div class="kinds" role="radiogroup" aria-label="書き込む種類">
-          <label><input type="radio" name="kind" value="message" checked> 発言</label>
-          <label title="回答を伏せて集め、そろったら全員分を同時に公開します"><input type="radio" name="kind" value="envelope"> 封筒</label>
-          <label title="結果を締め切りまで伏せて投票を集めます"><input type="radio" name="kind" value="poll"> 投票</label>
+        <div class="tools">
+          <div class="kinds" role="radiogroup" aria-label="書き込む種類">
+            <label><input type="radio" name="kind" value="message" checked> 発言</label>
+            <label title="回答を伏せて集め、そろったら全員分を同時に公開します"><input type="radio" name="kind" value="envelope"> 封筒</label>
+            <label title="結果を締め切りまで伏せて投票を集めます"><input type="radio" name="kind" value="poll"> 投票</label>
+          </div>
+          <div id="attach">
+            <button id="pick-image" type="button" title="写真や画像を4枚まで選べます。貼り付けやドロップでも添えられます">画像</button>
+            <button id="write-svg" type="button" aria-expanded="false" aria-controls="svg-fields" title="SVGのコードで絵を描いて添えます">SVG</button>
+            <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" multiple hidden>
+          </div>
         </div>
+        <div id="svg-fields" hidden>
+          <textarea id="svg" rows="4" placeholder='<svg viewBox="0 0 400 300">…</svg>' aria-label="SVGのコード" spellcheck="false" autocapitalize="off"></textarea>
+          <button id="add-svg" type="button">絵を添える</button>
+        </div>
+        <ul id="images" aria-label="添える画像" hidden></ul>
         <fieldset id="seal-fields" class="seal-fields" hidden disabled>
           <textarea id="options" rows="3" placeholder="選択肢を1行に1つ(2〜10個)" aria-label="選択肢"></textarea>
           <label><span id="needed-label">回答する人数</span> <input id="needed" type="number" min="1" max="100" inputmode="numeric"></label>
@@ -75,12 +87,18 @@
           </label>
         </fieldset>
         <input id="author" maxlength="64" placeholder="自分の名前" aria-label="自分の名前" autocomplete="nickname" required>
-        <textarea id="body" maxlength="20000" rows="3" placeholder="発言(Ctrl+Enterで送信)" aria-label="発言" required></textarea>
+        <textarea id="body" maxlength="20000" rows="3" placeholder="発言(Ctrl+Enterで送信)" aria-label="発言"></textarea>
         <button class="primary">送信</button>
         <p id="post-error" class="error" role="alert"></p>
       </form>
     </div>
   </main>
 </div>
+
+<dialog id="viewer" aria-label="画像">
+  <img id="viewer-image" alt="">
+  <p id="viewer-alt"></p>
+  <button id="viewer-close" type="button">閉じる</button>
+</dialog>
 </body>
 </html>

@@ -82,12 +82,14 @@ type Message struct {
 	Ref    int64       `json:"ref,omitempty"`    // answerとresultが指す封筒か投票の番号
 	Seal   *SealInfo   `json:"seal,omitempty"`   // envelopeとpollの条件
 	Result *ResultInfo `json:"result,omitempty"` // resultの中身
+	Images []ImageInfo `json:"images,omitempty"` // 添えた画像。中身はview_imageか/api/images/で読む
 }
 
 // messageData はdata列に入れるJSON。発言は後から変えないので、作るときに一度だけ書く。
 type messageData struct {
 	Seal   *SealInfo   `json:"seal,omitempty"`
 	Result *ResultInfo `json:"result,omitempty"`
+	Images []ImageInfo `json:"images,omitempty"`
 }
 
 type Room struct {
@@ -125,7 +127,7 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("記録 %s を新しい形に移せません: %w", path, err)
 	}
-	if _, err := db.Exec(sealSchema); err != nil {
+	if _, err := db.Exec(sealSchema + imageSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("記録 %s を開けません: %w", path, err)
 	}
@@ -161,14 +163,21 @@ func migrate(db *sql.DB) error {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// Insert は発言を保存し、部屋の残り発言数を返す。上限なら errRoomFull を返す。
-func (s *Store) Insert(ctx context.Context, m Message, max int) (id int64, remaining int, err error) {
+// Insert は発言と、添えた画像の中身を保存し、部屋の残り発言数を返す。部屋が上限なら
+// errRoomFull を、画像の全体の量がquotaを超えるなら errImagesFull を返す。
+func (s *Store) Insert(ctx context.Context, m Message, max int, blobs [][]byte, quota int64) (id int64, remaining int, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, err
 	}
 	defer tx.Rollback()
 	id, remaining, err = insertTx(ctx, tx, m, max)
+	if err == nil {
+		err = insertImages(ctx, tx, id, blobs, quota)
+	}
+	if errors.Is(err, errImagesFull) {
+		return 0, remaining + 1, err
+	}
 	if err != nil {
 		return 0, 0, err
 	}
@@ -193,8 +202,8 @@ func insertTx(ctx context.Context, tx *sql.Tx, m Message, max int) (id int64, re
 		m.Kind = "message"
 	}
 	var data, ref any
-	if m.Seal != nil || m.Result != nil {
-		b, err := json.Marshal(messageData{m.Seal, m.Result})
+	if m.Seal != nil || m.Result != nil || m.Images != nil {
+		b, err := json.Marshal(messageData{m.Seal, m.Result, m.Images})
 		if err != nil {
 			return 0, 0, err
 		}
@@ -252,7 +261,7 @@ func queryMessages(ctx context.Context, q querier, where string, args ...any) ([
 			if err := json.Unmarshal([]byte(data), &d); err != nil {
 				return nil, fmt.Errorf("発言 %d のdata: %w", m.ID, err)
 			}
-			m.Seal, m.Result = d.Seal, d.Result
+			m.Seal, m.Result, m.Images = d.Seal, d.Result, d.Images
 		}
 		out = append(out, m)
 	}
@@ -299,7 +308,10 @@ func (s *Store) Rooms(ctx context.Context) ([]Room, error) {
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
+// Search は本文と、画像の説明から探す。
 func (s *Store) Search(ctx context.Context, text, room string, limit int) ([]Message, error) {
-	return s.query(ctx, `WHERE body LIKE ? ESCAPE '\' AND (? = '' OR room = ?) ORDER BY id DESC LIMIT ?`,
-		"%"+likeEscaper.Replace(text)+"%", room, room, limit)
+	return s.query(ctx, `WHERE (body LIKE ?1 ESCAPE '\' OR EXISTS (
+			SELECT 1 FROM json_each(messages.data, '$.images') WHERE json_extract(value, '$.alt') LIKE ?1 ESCAPE '\'))
+		AND (?2 = '' OR room = ?2) ORDER BY messages.id DESC LIMIT ?3`,
+		"%"+likeEscaper.Replace(text)+"%", room, limit)
 }

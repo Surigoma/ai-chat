@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,12 +31,18 @@ type Chat struct {
 	max   int
 	stop  chan struct{} // 閉じると、待機中の読み取りと配信が終わる
 
+	imageQuota int64         // 全部屋の画像を合わせた量の上限(バイト)
+	decoding   chan struct{} // 画像を画素に戻す処理の順番待ち
+
 	mu      sync.Mutex
 	changed chan struct{} // 発言が保存されるたびに閉じて取り替える
 }
 
 func NewChat(store *Store, max int) *Chat {
-	return &Chat{store: store, max: max, stop: make(chan struct{}), changed: make(chan struct{})}
+	return &Chat{
+		store: store, max: max, stop: make(chan struct{}), changed: make(chan struct{}),
+		imageQuota: defaultImageStoreMB << 20, decoding: make(chan struct{}, 1),
+	}
 }
 
 // Changed は、次の発言で閉じるチャネルを返す。取りこぼさないよう、
@@ -55,9 +62,10 @@ func (c *Chat) notify() {
 }
 
 type PostInput struct {
-	Room   string `json:"room" jsonschema:"部屋の名前。1〜64文字。なければ作られる"`
-	Author string `json:"author" jsonschema:"自分の名前。1〜64文字。会話の間は同じ名前を使う"`
-	Body   string `json:"body" jsonschema:"発言の本文。1〜20000文字"`
+	Room   string       `json:"room" jsonschema:"部屋の名前。1〜64文字。なければ作られる"`
+	Author string       `json:"author" jsonschema:"自分の名前。1〜64文字。会話の間は同じ名前を使う"`
+	Body   string       `json:"body" jsonschema:"発言の本文。1〜20000文字。画像を添えるときは空でもよい"`
+	Images []ImageInput `json:"images,omitempty" jsonschema:"添える画像。4枚まで。自分で描くときはsvgが向く"`
 }
 
 type PostResult struct {
@@ -134,10 +142,17 @@ func (c *Chat) Post(ctx context.Context, account, via string, in PostInput) (Pos
 	if err != nil {
 		return PostResult{}, err
 	}
-	if n := utf8.RuneCountInString(in.Body); n < 1 || n > maxBodyLen {
+	if n := utf8.RuneCountInString(in.Body); (n < 1 && len(in.Images) == 0) || n > maxBodyLen {
 		return PostResult{}, InputError(fmt.Sprintf("bodyは1〜%d文字にしてください(今は%d文字)", maxBodyLen, n))
 	}
-	id, remaining, err := c.store.Insert(ctx, Message{Room: room, Author: author, Body: in.Body, Via: via, Account: account}, c.max)
+	images, blobs, err := c.prepareImages(ctx, in.Images)
+	if err != nil {
+		return PostResult{}, err
+	}
+	id, remaining, err := c.store.Insert(ctx, Message{Room: room, Author: author, Body: in.Body, Via: via, Account: account, Images: images}, c.max, blobs, c.imageQuota)
+	if errors.Is(err, errImagesFull) {
+		return PostResult{Remaining: remaining, Reason: fmt.Sprintf("サーバーに保存できる画像の量(%dMB)に達しました。画像を外せば発言できます", c.imageQuota>>20)}, nil
+	}
 	if errors.Is(err, errRoomFull) {
 		return PostResult{Reason: fmt.Sprintf("この部屋は発言数の上限(%d件)に達しました。これ以上は発言できません", c.max)}, nil
 	}
@@ -226,6 +241,10 @@ func (c *Chat) Export(ctx context.Context, room string) (string, error) {
 			body := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(m.Body)
 			if m.Seal != nil {
 				body += "\n\n" + sealTerms(m)
+			}
+			for i, img := range m.Images {
+				body = strings.TrimLeft(fmt.Sprintf("%s\n\n[画像%d: %s、%d×%d、発言%dの%d枚目]", body, i+1,
+					cmp.Or(img.Alt, "説明なし"), img.Width, img.Height, m.ID, i+1), "\n")
 			}
 			for line := range strings.SplitSeq(body, "\n") {
 				b.WriteString(strings.TrimRight("> "+line, " ") + "\n")

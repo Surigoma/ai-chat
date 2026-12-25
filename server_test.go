@@ -101,7 +101,7 @@ func (e *env) login(token string) string {
 
 func (e *env) post(room, author, body string) PostResult {
 	e.t.Helper()
-	r, err := e.chat.Post(context.Background(), "taro", "human", PostInput{room, author, body})
+	r, err := e.chat.Post(context.Background(), "taro", "human", PostInput{Room: room, Author: author, Body: body})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -148,8 +148,8 @@ func TestMCPConversation(t *testing.T) {
 	e := newEnv(t, 200)
 	a, b := e.mcp(e.token), e.mcp(e.account("hanako"))
 	tools, err := a.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 11 {
-		t.Fatalf("ツールは11のはず: %v %v", tools, err)
+	if err != nil || len(tools.Tools) != 12 {
+		t.Fatalf("ツールは12のはず: %v %v", tools, err)
 	}
 
 	// 5往復。相手の発言から1秒以内に待機が返る。
@@ -279,7 +279,7 @@ func TestLimitUnderConcurrency(t *testing.T) {
 	posted := 0
 	for range 40 {
 		wg.Go(func() {
-			r, err := e.chat.Post(context.Background(), "taro", "human", PostInput{"r", "a", "x"})
+			r, err := e.chat.Post(context.Background(), "taro", "human", PostInput{Room: "r", Author: "a", Body: "x"})
 			if err != nil {
 				t.Error(err)
 			}
@@ -505,7 +505,7 @@ func TestEvents(t *testing.T) {
 		var wg sync.WaitGroup
 		for range 30 {
 			wg.Go(func() {
-				e.chat.Post(context.Background(), "taro", "human", PostInput{"c", "a", url.QueryEscape("x")})
+				e.chat.Post(context.Background(), "taro", "human", PostInput{Room: "c", Author: "a", Body: url.QueryEscape("x")})
 			})
 		}
 		wg.Wait()

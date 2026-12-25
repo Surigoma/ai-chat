@@ -77,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/rooms", s.withAccount(s.rooms))
 	mux.HandleFunc("GET /api/messages", s.withAccount(s.read))
 	mux.HandleFunc("POST /api/messages", s.withAccount(s.post))
+	mux.HandleFunc("GET /api/images/{id}/{n}", s.withAccount(s.image))
 	mux.HandleFunc("POST /api/envelopes", s.withAccount(s.openEnvelope))
 	mux.HandleFunc("POST /api/polls", s.withAccount(s.openPoll))
 	mux.HandleFunc("POST /api/seals/{id}/answer", s.withAccount(s.answer))
@@ -93,7 +94,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-cache")
@@ -119,7 +120,14 @@ func (s *Server) guard(next http.Handler) http.Handler {
 				writeError(w, http.StatusUnsupportedMediaType, "application/jsonで送ってください")
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+			limit := int64(256 << 10)
+			if r.URL.Path == "/api/messages" {
+				limit = maxImageBody
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		}
+		if r.URL.Path == "/mcp" {
+			r.Body = http.MaxBytesReader(w, r.Body, maxImageBody)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -302,6 +310,33 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, account string) {
 	}
 	out, err := s.chat.Post(r.Context(), account, in.Via, in.PostInput)
 	reply(w, r, out, err)
+}
+
+// image は発言に添えた画像の中身を返す。発言と同じく、ログインした人だけが見られる。
+func (s *Server) image(w http.ResponseWriter, r *http.Request, _ string) {
+	id, err1 := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	n, err2 := strconv.Atoi(r.PathValue("n"))
+	if err1 != nil || err2 != nil || n < 1 {
+		writeError(w, http.StatusNotFound, "画像はありません")
+		return
+	}
+	info, b, err := s.chat.Image(r.Context(), ImageRef{id, n})
+	var missing InputError
+	if errors.As(err, &missing) {
+		writeError(w, http.StatusNotFound, missing.Error())
+		return
+	}
+	if err != nil {
+		reply(w, r, nil, err)
+		return
+	}
+	h := w.Header()
+	// SVGを直接開かれても、スクリプトも外部の読み込みも動かさない。
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Content-Type", imageTypes[info.Type])
+	h.Set("Content-Length", strconv.Itoa(len(b)))
+	w.Write(b)
 }
 
 // webVia は画面から書き込むときの経路を確かめる。
