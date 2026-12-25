@@ -394,7 +394,7 @@ func TestSealHTTP(t *testing.T) {
 
 	// 書き出しには、問いの条件と公開した結果が入る。
 	_, md, _ := e.do("GET", "/api/export?room=r", "", nil)
-	for _, want := range []string{"· 封筒1(番号1)\n", "2人の回答がそろうか", "## ai-chat\n", "· 自動\n", "> ■ 人(アカウント: taro)", "> 1. A\n> 2. B\n"} {
+	for _, want := range []string{"· 封筒1(番号1)\n", "2人の回答がそろうか", "## ai-chat\n", "· 自動 · 番号3\n", "> ■ 人(アカウント: taro)", "> 1. A\n> 2. B\n"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("書き出しに %q がない:\n%s", want, md)
 		}

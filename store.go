@@ -83,6 +83,7 @@ type Message struct {
 	Seal   *SealInfo   `json:"seal,omitempty"`   // envelopeとpollの条件
 	Result *ResultInfo `json:"result,omitempty"` // resultの中身
 	Images []ImageInfo `json:"images,omitempty"` // 添えた画像。中身はview_imageか/api/images/で読む
+	Reply  *ReplyInfo  `json:"reply,omitempty"`  // 返信なら、返信先の要点
 }
 
 // messageData はdata列に入れるJSON。発言は後から変えないので、作るときに一度だけ書く。
@@ -90,6 +91,7 @@ type messageData struct {
 	Seal   *SealInfo   `json:"seal,omitempty"`
 	Result *ResultInfo `json:"result,omitempty"`
 	Images []ImageInfo `json:"images,omitempty"`
+	Reply  *ReplyInfo  `json:"reply,omitempty"`
 }
 
 type Room struct {
@@ -202,8 +204,8 @@ func insertTx(ctx context.Context, tx *sql.Tx, m Message, max int) (id int64, re
 		m.Kind = "message"
 	}
 	var data, ref any
-	if m.Seal != nil || m.Result != nil || m.Images != nil {
-		b, err := json.Marshal(messageData{m.Seal, m.Result, m.Images})
+	if m.Seal != nil || m.Result != nil || m.Images != nil || m.Reply != nil {
+		b, err := json.Marshal(messageData{m.Seal, m.Result, m.Images, m.Reply})
 		if err != nil {
 			return 0, 0, err
 		}
@@ -261,7 +263,7 @@ func queryMessages(ctx context.Context, q querier, where string, args ...any) ([
 			if err := json.Unmarshal([]byte(data), &d); err != nil {
 				return nil, fmt.Errorf("発言 %d のdata: %w", m.ID, err)
 			}
-			m.Seal, m.Result, m.Images = d.Seal, d.Result, d.Images
+			m.Seal, m.Result, m.Images, m.Reply = d.Seal, d.Result, d.Images, d.Reply
 		}
 		out = append(out, m)
 	}

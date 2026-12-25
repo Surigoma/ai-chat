@@ -58,6 +58,7 @@ function showLogin() {
   rooms = []; current = null; unread.clear();
   $("log").replaceChildren(); $("rooms").replaceChildren(); $("results").replaceChildren();
   sent.clear();
+  setReply(null);
   localStorage.removeItem("careful");
   leftMarks().forEach(([key]) => localStorage.removeItem(key));
   clearImages();
@@ -191,6 +192,7 @@ async function openRoom(name, messageId) {
   $("export").href = "/api/export?" + new URLSearchParams({ room: name });
   renderRooms();
   renderInfo();
+  renderReply();
   if (!room.ready) {
     try {
       for (let after = 0; ;) {
@@ -235,8 +237,9 @@ function addMessage(m) {
   at.dateTime = m.created_at;
   head.append(el("span", "who", m.author), el("span", "", VIA[m.via] ?? m.via));
   if (m.via !== "system") head.append(el("span", "", "アカウント: " + m.account));
-  head.append(at);
+  head.append(at, replyButton(m, head));
   box.append(head);
+  if (m.reply) box.append(quoted(m));
   if (m.kind === "result") {
     box.classList.add("result");
     box.append(resultCard(m));
@@ -251,9 +254,115 @@ function addMessage(m) {
   let next = null;
   for (let e = log.lastElementChild; e && Number(e.dataset.id) > m.id; e = e.previousElementSibling) next = e;
   log.insertBefore(box, next);
+  if (!next) moveReplyStop(box.querySelector(".reply"));
   if (m.seal) renderSeal(m.id);
   if (m.ref) renderSeal(m.ref);
 }
+
+// ---- 返信と引用 ----
+
+const MAX_QUOTE = 200;
+let replying = null;      // 返信先。{m: 発言, quote: 選んだ文}。部屋を移っても残し、戻ったら続けられる
+
+// 引用できるのは、その発言の本文にある文だけ。読み返せる自分の伏せた回答などを選んでいても使わない。
+function selectedQuote(m) {
+  const s = getSelection();
+  if (!s.rangeCount || s.isCollapsed) return "";
+  const range = s.getRangeAt(0);
+  for (const text of $("m-" + m.id).querySelectorAll(".text")) {
+    if (!range.intersectsNode(text)) continue;
+    // 選択が発言の外まで伸びていたら、この発言の中だけにする。
+    const part = document.createRange();
+    part.selectNodeContents(text);
+    if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset);
+    if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset);
+    const quote = [...part.toString().trim()].slice(0, MAX_QUOTE).join("").trim();
+    if (quote && m.body.includes(quote)) return quote;
+  }
+  return "";
+}
+
+function replyButton(m, head) {
+  const b = el("button", "reply", "返信");
+  b.type = "button";
+  b.tabIndex = -1;
+  b.title = "この発言に返信する。文を選んでから押すと、その文を引用する";
+  // 同じ名前のボタンが並ぶので、誰のいつの発言かを読み上げに添える。
+  head.id = "h-" + m.id;
+  b.setAttribute("aria-describedby", head.id);
+  let quote = ""; // 押すと選択が消えるブラウザがあるので、押し始めたときに覚える
+  b.addEventListener("pointerdown", () => { quote = selectedQuote(m); });
+  b.addEventListener("click", (e) => {
+    setReply({ m, quote: (e.detail && quote) || selectedQuote(m) }); // キーボードで押すとdetailは0
+    $("body").focus();
+  });
+  return b;
+}
+
+// 発言の数だけTabを押さずに済むよう、Tabで止まる返信ボタンは1つにし、上下の矢印で移る。
+function moveReplyStop(button) {
+  const old = $("log").querySelector('.reply[tabindex="0"]');
+  if (old && old === document.activeElement) return;
+  setReplyStop(button);
+}
+function setReplyStop(button) {
+  $("log").querySelectorAll('.reply[tabindex="0"]').forEach((b) => { b.tabIndex = -1; });
+  button.tabIndex = 0;
+}
+$("log").addEventListener("focusin", (e) => { if (e.target.matches(".reply")) setReplyStop(e.target); });
+$("log").addEventListener("keydown", (e) => {
+  if (!e.target.matches(".reply") || !["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  e.preventDefault();
+  const all = [...$("log").querySelectorAll(".reply")];
+  const at = all.indexOf(e.target);
+  const to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: all.length - 1 }[e.key];
+  if (!all[to]) return;
+  all[to].focus({ preventScroll: true });
+  all[to].closest(".msg").scrollIntoView({ block: "nearest" });
+});
+
+// 返信先を示す行。選ぶと元の発言へ移り、ブラウザの「戻る」でこの発言に戻れる。
+function quoted(m) {
+  const b = el("button", "quoted");
+  b.type = "button";
+  b.style.setProperty("--hue", hue(m.reply.account + "\n" + m.reply.author));
+  b.append(el("span", "who", m.reply.author), el("span", "", "への返信"), el("span", "words", m.reply.text));
+  b.title = "元の発言へ移る";
+  b.addEventListener("click", () => {
+    history.replaceState(null, "", "#" + new URLSearchParams({ room: m.room, id: m.id }));
+    go(m.room, m.reply.id);
+    $("m-" + m.reply.id)?.querySelector(".reply").focus({ preventScroll: true });
+  });
+  return b;
+}
+
+function setReply(to) {
+  replying = to;
+  if (to && composeKind() !== "message") setComposeKind("message"); // 封筒と投票では返信できない
+  renderReply();
+}
+
+// 今の部屋で書いている発言の返信先。
+const replyTarget = () => composeKind() === "message" && replying?.m.room === current?.name ? replying : null;
+
+function renderReply() {
+  const to = replyTarget();
+  $("reply").hidden = !to;
+  if (!to) { $("body").removeAttribute("aria-describedby"); return; }
+  const { m, quote } = to;
+  const alt = m.images?.map((x) => x.alt).find(Boolean);
+  $("reply-who").textContent = m.author + "への返信";
+  $("reply-text").textContent = quote || m.body.slice(0, MAX_QUOTE) || (alt ? "画像: " + alt : "画像");
+  const open = m.seal && !sealState(m.id).result;
+  $("reply-note").textContent = !open ? ""
+    : `${KIND[m.kind]}への${m.kind === "poll" ? "投票" : "回答"}にはなりません。書いた内容は、送るとすぐ全員に見えます`;
+  $("body").setAttribute("aria-describedby", "reply-to reply-note");
+}
+$("reply-cancel").addEventListener("click", () => {
+  setReply(null);
+  $("body").focus();
+});
 
 // ---- 画像を見る ----
 
@@ -276,7 +385,7 @@ function pictures(m) {
       const b = el("button", "pic");
       b.type = "button";
       b.title = info.alt || "拡大する";
-      b.addEventListener("click", () => { if (img.src) openViewer(img, info); });
+      b.addEventListener("click", () => { if (img.src) openViewer({ src: img.src, name: img.alt, ...info, heavy: "" }); });
       if (guarded) {
         const blank = el("span", "blank");
         blank.style.width = width + "px";
@@ -307,6 +416,14 @@ function pictures(m) {
 }
 
 function tapToShow(info, width, height, show) {
+  return tapFrame(info, width, height, (b) => {
+    const shown = show();
+    b.replaceWith(shown);
+    shown.focus({ preventScroll: true }); // キーボードの位置を失わせず、読み上げには絵の説明を読ませる
+  });
+}
+
+function tapFrame(info, width, height, onTap) {
   const b = el("button", "pic tap");
   b.type = "button";
   // 押した後の絵と同じ場所を取る。細長い絵の枠は、文字が読める幅まで広げ、高さは絵に合わせる。
@@ -318,11 +435,7 @@ function tapToShow(info, width, height, show) {
   }
   if (info.alt) b.append(el("span", "alt", info.alt));
   b.append(el("strong", "", "タップして表示"), el("span", "why", info.heavy ? "描くのに時間がかかるかもしれない絵です" : "この部屋で画面が止まったので、描かずにいます"));
-  b.addEventListener("click", () => {
-    const shown = show();
-    b.replaceWith(shown);
-    shown.focus({ preventScroll: true }); // キーボードの位置を失わせず、読み上げには絵の説明を読ませる
-  });
+  b.addEventListener("click", () => onTap(b));
   return b;
 }
 
@@ -429,20 +542,35 @@ async function drawQueue() {
   drawingQueue = false;
 }
 
-function openViewer(img, info) {
+// 大きく見せる。heavyがあれば、中でもう一度押されるまで描かない。noteは送る前の見本に添える説明。
+function openViewer({ src, name, width, height, alt, heavy, note }) {
   const big = $("viewer-image");
-  big.width = info.width;
-  big.height = info.height;
-  big.src = img.src;
-  big.alt = img.alt;
-  $("viewer-alt").textContent = info.alt ?? "";
+  big.width = width;
+  big.height = height;
+  big.alt = name;
+  big.hidden = Boolean(heavy);
+  const draw = () => { big.src = src; big.hidden = false; };
+  if (heavy) {
+    const scale = Math.min(1, 280 / width, 210 / height);
+    $("viewer-tap").replaceChildren(tapFrame({ width, height, heavy }, Math.round(width * scale), Math.round(height * scale), (b) => {
+      draw();
+      b.remove();
+      $("viewer-close").focus();
+    }));
+  } else {
+    draw();
+  }
+  $("viewer-alt").textContent = [note, alt].filter(Boolean).join("\n");
   $("viewer").showModal();
 }
 function closeViewer() {
   if ($("viewer").open) $("viewer").close();
 }
-$("viewer").addEventListener("close", () => $("viewer-image").removeAttribute("src"));
-$("viewer").addEventListener("click", closeViewer);
+$("viewer").addEventListener("close", () => {
+  $("viewer-image").removeAttribute("src");
+  $("viewer-tap").replaceChildren();
+});
+$("viewer").addEventListener("click", (e) => { if (!e.target.closest(".tap")) closeViewer(); });
 
 // ---- 封筒と投票 ----
 
@@ -747,7 +875,7 @@ function receive(m) {
 const MAX_IMAGES = 4;
 const MAX_IMAGE_BYTES = 3 << 20;
 const MAX_IMAGE_SIDE = 2048;
-let images = [];          // 添える画像。{svg か blob, url: 見本のURL, alt}
+let images = [];          // 添える画像。{svg か blob, url: 見本のURL, width, height, alt, heavy}
 let preparing = 0;        // 縮めている途中の画像の数
 
 const imageError = (message) => { $("post-error").textContent = message; };
@@ -762,21 +890,23 @@ function renderImages() {
   $("images").hidden = !images.length || composeKind() !== "message";
   $("images").replaceChildren(...images.map((item, i) => {
     const li = el("li");
-    const preview = () => {
+    // 小さな見本を選ぶと、送る前に大きく確かめられる。重めの絵は小さな見本も描かず、大きく見るときだけ描く。
+    const sample = el("button", "sample");
+    sample.type = "button";
+    if (item.heavy) {
+      sample.textContent = "見る";
+    } else {
       const img = el("img");
       img.src = item.url;
-      img.alt = `添える画像${i + 1}`;
-      return img;
-    };
-    let sample;
-    if (item.heavy && !item.shown) {
-      sample = el("button", "", "見る");
-      sample.type = "button";
-      sample.setAttribute("aria-label", `重めの画像${i + 1}の見本を描く`);
-      sample.addEventListener("click", () => { item.shown = true; sample.replaceWith(preview()); alt.focus(); });
-    } else {
-      sample = preview();
+      img.alt = "";
+      sample.append(img);
     }
+    sample.setAttribute("aria-label", `画像${i + 1}を大きく見る`);
+    sample.title = "送る前に大きく見る";
+    sample.addEventListener("click", () => openViewer({
+      src: item.url, name: item.alt || `添える画像${i + 1}`, width: item.width, height: item.height, alt: item.alt,
+      note: "送る前の見本です" + (item.heavy ? "。見る人には「タップして表示」と出ます" : ""),
+    }));
     const alt = el("input");
     alt.maxLength = 300;
     alt.value = item.alt;
@@ -822,8 +952,9 @@ function addImage(item, preview = item.blob) {
 async function addSVG(svg) {
   checkRoom();
   const checked = await api("images/check", { json: { svg } });
-  addImage({ svg, heavy: checked.heavy }, new Blob([checked.svg], { type: "image/svg+xml" }));
+  addImage({ svg, heavy: checked.heavy, width: checked.width, height: checked.height }, svgBlob(checked));
 }
+const svgBlob = (checked) => new Blob([checked.svg], { type: "image/svg+xml" });
 
 function loadImage(url) {
   return new Promise((resolve, reject) => {
@@ -851,14 +982,14 @@ async function shrink(file) {
         g.fillRect(0, 0, canvas.width, canvas.height);
       }
       g.drawImage(img, 0, 0, canvas.width, canvas.height);
-      return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+      return new Promise((resolve) => canvas.toBlob((blob) => resolve({ blob, width: canvas.width, height: canvas.height }), type, quality));
     };
     // 線画や透明を保てるPNGを優先し、大きすぎるときと写真はJPEGにする。
     const tries = [[MAX_IMAGE_SIDE, "image/jpeg", 0.9], [MAX_IMAGE_SIDE, "image/jpeg", 0.75], [1280, "image/jpeg", 0.75]];
     if (file.type !== "image/jpeg") tries.unshift([MAX_IMAGE_SIDE, "image/png"]);
     for (const t of tries) {
-      const blob = await encode(...t);
-      if (blob && blob.size <= MAX_IMAGE_BYTES) return blob;
+      const made = await encode(...t);
+      if (made.blob && made.blob.size <= MAX_IMAGE_BYTES) return made;
     }
     throw new Error("画像を縮められません");
   } finally {
@@ -872,7 +1003,7 @@ async function addFiles(files) {
     preparing++;
     try {
       if (file.type === "image/svg+xml") await addSVG(await file.text());
-      else addImage({ blob: await shrink(file) });
+      else addImage(await shrink(file));
     } catch (err) {
       imageError(`${file.name || "画像"}を添えられません: ${err.message}`);
     } finally {
@@ -909,6 +1040,27 @@ $("add-svg").addEventListener("click", async () => {
   } finally {
     prepared();
     $("add-svg").disabled = false;
+  }
+});
+// 添えずに、書いた絵を大きく確かめる。欄はそのままなので、直してまた見られる。
+$("preview-svg").addEventListener("click", async () => {
+  imageError("");
+  const svg = $("svg").value.trim();
+  if (!svg) return imageError("SVGのコードを書いてください");
+  $("preview-svg").disabled = true;
+  try {
+    const checked = await api("images/check", { json: { svg } });
+    if (!me || $("viewer").open) return; // 確かめる間に、ログアウトしたか別の絵を開いた
+    const url = URL.createObjectURL(svgBlob(checked));
+    openViewer({
+      src: url, name: "書いた絵の見本", width: checked.width, height: checked.height, heavy: checked.heavy,
+      note: "まだ添えていない絵の見本です" + (checked.heavy ? "。見る人にも、はじめは「タップして表示」と出ます。" + checked.heavy : ""),
+    });
+    $("viewer").addEventListener("close", () => URL.revokeObjectURL(url), { once: true });
+  } catch (err) {
+    imageError("プレビューを出せません: " + plain(err.message));
+  } finally {
+    $("preview-svg").disabled = false;
   }
 });
 const imageFiles = (data) => composeKind() !== "message" ? [] : [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
@@ -954,6 +1106,8 @@ $("post-form").addEventListener("submit", async (e) => {
   if (problem) { $("post-error").textContent = problem; return; }
   let path = "messages";
   let json = { room, author, body, via: "human" };
+  const reply = replyTarget();
+  if (reply) { json.reply_to = reply.m.id; json.quote = reply.quote; }
   const needed = Number($("needed").value) || 0;
   const deadline_minutes = Number($("deadline").value);
   if (kind === "envelope") {
@@ -976,13 +1130,13 @@ $("post-form").addEventListener("submit", async (e) => {
     const res = await api(path, { json });
     if (!res.posted) throw new Error(res.reason);
     dropImages(attached);
+    if (reply && replying === reply) setReply(null);
     localStorage.setItem("author", author);
     if ($("body").value === body) $("body").value = ""; // 送信中に書き足した分は消さない
     if (kind !== "message") {
       // 伏せた問いを続けて開いてしまわないよう、ふつうの発言に戻す。
       $("options").value = "";
-      document.querySelector('input[name="kind"][value="message"]').checked = true;
-      showComposeKind();
+      setComposeKind("message");
     }
     if (current?.name === room) toBottom();
   } catch (err) {
@@ -992,6 +1146,10 @@ $("post-form").addEventListener("submit", async (e) => {
   }
 });
 const composeKind = () => document.querySelector('input[name="kind"]:checked').value;
+function setComposeKind(kind) {
+  document.querySelector(`input[name="kind"][value="${kind}"]`).checked = true;
+  showComposeKind();
+}
 function showComposeKind() {
   const kind = composeKind();
   // 隠した欄を無効にしないと、見えない入力のチェックで送信が止まる。
@@ -999,6 +1157,7 @@ function showComposeKind() {
   $("options").hidden = $("options").disabled = kind !== "poll";
   $("attach").hidden = kind !== "message";
   renderImages();
+  renderReply();
   if (kind !== "message") showSVG(false);
   $("needed").value = ""; // 封筒と投票で人数の意味が違うので、前の値を持ち越さない
   $("needed").required = kind === "envelope";
@@ -1040,7 +1199,7 @@ $("search-form").addEventListener("submit", async (e) => {
       const alts = (m.images ?? []).map((x) => x.alt).filter(Boolean).join("、");
       const text = found(m.body) < 0 && alts ? `画像: ${alts}` : m.body;
       const at = Math.max(0, found(text) - 20);
-      b.append(el("span", "name", m.room), el("span", "sub", `${m.author} · ${time(m.created_at)}`),
+      b.append(el("span", "name", m.room), el("span", "sub", `${m.author}${m.reply ? `(${m.reply.author}への返信)` : ""} · ${time(m.created_at)}`),
         el("span", "", (at ? "…" : "") + text.slice(at, at + 90)));
       b.addEventListener("click", () => go(m.room, m.id));
       return b;

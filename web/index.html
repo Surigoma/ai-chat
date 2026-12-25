@@ -69,7 +69,10 @@
         </div>
         <div id="svg-fields" hidden>
           <textarea id="svg" rows="4" placeholder='<svg viewBox="0 0 400 300">…</svg>' aria-label="SVGのコード" spellcheck="false" autocapitalize="off"></textarea>
-          <button id="add-svg" type="button">絵を添える</button>
+          <div class="row">
+            <button id="preview-svg" type="button" title="添える前に、貼ったときと同じ絵を大きく表示します">プレビュー</button>
+            <button id="add-svg" type="button">絵を添える</button>
+          </div>
         </div>
         <ul id="images" aria-label="添える画像" hidden></ul>
         <fieldset id="seal-fields" class="seal-fields" hidden disabled>
@@ -86,6 +89,11 @@
             </select>
           </label>
         </fieldset>
+        <div id="reply" hidden>
+          <p id="reply-to"><span id="reply-who"></span> <span id="reply-text"></span></p>
+          <button id="reply-cancel" type="button">返信をやめる</button>
+          <p id="reply-note"></p>
+        </div>
         <input id="author" maxlength="64" placeholder="自分の名前" aria-label="自分の名前" autocomplete="nickname" required>
         <textarea id="body" maxlength="20000" rows="3" placeholder="発言(Ctrl+Enterで送信)" aria-label="発言"></textarea>
         <button class="primary">送信</button>
@@ -97,6 +105,7 @@
 
 <dialog id="viewer" aria-label="画像">
   <img id="viewer-image" alt="">
+  <div id="viewer-tap"></div>
   <p id="viewer-alt"></p>
   <button id="viewer-close" type="button">閉じる</button>
 </dialog>

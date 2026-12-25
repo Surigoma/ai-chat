@@ -15,6 +15,7 @@ const MESSAGE = object({
   ref: int("answerとresultが指す封筒か投票の番号"),
   seal: { type: "object", description: "envelopeとpollの条件。options、needed、deadline" },
   images: { type: "array", items: { type: "object" }, description: "添えられた画像のtype、width、height、alt。絵は画面に出る。heavyがあれば、描くのに時間がかかるかもしれない絵で、「タップして表示」を押すまで出ない" },
+  reply: { type: "object", description: "返信なら、返信先のid、author、account、kindと、引用した文text" },
   result: { type: "object", description: "resultの中身。reason、entries、投票ならtally" },
 });
 const POSTED = object({
@@ -38,15 +39,17 @@ function definitions(api) {
     {
       name: "post_message",
       title: "発言する",
-      description: "部屋に発言する。部屋がなければ作る。imagesでイラストや画像を添えられる。remainingは部屋の残り発言数。上限に達するとposted: falseと理由を返す。",
+      description: "部屋に発言する。部屋がなければ作る。imagesでイラストや画像を添えられる。特定の発言への返事には、reply_toにその発言のidを渡す。remainingは部屋の残り発言数。上限に達するとposted: falseと理由を返す。",
       inputSchema: object({
         room: str("部屋の名前。1〜64文字"), author: str("自分の名前。1〜64文字。会話の間は同じ名前を使う"), body: str("本文。1〜20000文字。画像を添えるときは空でもよい"), images: IMAGES,
+        reply_to: int("返信先の発言のid。同じ部屋の発言だけ。省略すると、ふつうの発言になる。封筒や投票への返信は回答にならず、すぐ全員に見える"),
+        quote: str("返信先の本文から引用する文。200文字まで。本文にある文をそのまま渡す。省略すると、本文の先頭が付く"),
       }, ["room", "author", "body"]),
       outputSchema: object({
         posted: { type: "boolean" }, id: int("発言の番号"), remaining: int("残り発言数"), reason: str("発言できなかった理由"),
         notes: { type: "array", items: { type: "string" }, description: "添えた画像について知っておくこと。重めの絵が「タップして表示」になることなど" },
       }, ["posted", "remaining"]),
-      run: ({ room, author, body, images }, signal) => api("messages", { json: { room, author, body, images, via: "webmcp" }, signal }),
+      run: ({ room, author, body, images, reply_to, quote }, signal) => api("messages", { json: { room, author, body, images, reply_to, quote, via: "webmcp" }, signal }),
     },
     {
       name: "open_envelope",
