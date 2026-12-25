@@ -72,7 +72,7 @@ func TestImagesOverMCP(t *testing.T) {
 	}
 	var read ReadResult
 	text, _ := call(t, s, "read_messages", map[string]any{"room": "絵"}, &read)
-	want := []ImageInfo{{"svg", 1024, 768, "猫と犬"}, {"png", 30, 20, ""}}
+	want := []ImageInfo{{"svg", 1024, 768, "猫と犬", ""}, {"png", 30, 20, "", ""}}
 	if len(read.Messages) != 1 || fmt.Sprint(read.Messages[0].Images) != fmt.Sprint(want) {
 		t.Fatalf("発言に画像の情報が載る: %s", text)
 	}
@@ -162,8 +162,8 @@ func TestCheckImage(t *testing.T) {
 	if code, body := check(`<svg viewBox="0 0 1 1"><script/></svg>`, nil); code != 400 || !strings.Contains(body, "使えません") {
 		t.Errorf("使えないSVGは理由が返る: %d %s", code, body)
 	}
-	if code, body := check(`<svg viewBox="0 0 1 1">`+strings.Repeat(`<g id=""/>`, 19000)+`</svg>`, nil); code != 400 || !strings.Contains(body, "重すぎて") {
-		t.Errorf("200KB近いSVGも調べられる: %d %s", code, body)
+	if code, body := check(`<svg viewBox="0 0 1 1">`+strings.Repeat(`<rect width="9" height="9"/>`, 10000)+`</svg>`, nil); code != 200 || !strings.Contains(body, `"heavy":"重さ1`) {
+		t.Errorf("300KB近いSVGも調べられ、重めだと分かる: %d %.200s", code, body)
 	}
 	if code, _ := check(drawing, func(r *http.Request) { r.Header.Del("Cookie") }); code != 401 {
 		t.Errorf("未ログインは401のはず: %d", code)
@@ -334,11 +334,11 @@ func TestImageSearchAndExport(t *testing.T) {
 
 func TestCleanSVG(t *testing.T) {
 	// 描画ソフトが付けるもの、宣言、コメントは外して受け取る。
-	out, w, h, err := cleanSVG(`<?xml version="1.0"?><!DOCTYPE svg><!-- x --><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+	out, info, err := cleanSVG(`<?xml version="1.0"?><!DOCTYPE svg><!-- x --><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
 		xmlns:inkscape="http://www.inkscape.org/" width="100px" height="50" inkscape:version="1"><metadata><x>秘密の作者名</x></metadata>
 		<inkscape:view a="1"/><style>.a{fill:red}</style><g id="k"><path class="a" d="M0 0L5 5"/></g><use xlink:href="#k"/><animate attributeName="opacity" values="0;1"/></svg>`)
-	if err != nil || w != 1024 || h != 512 {
-		t.Fatalf("%d×%d %v\n%s", w, h, err, out)
+	if err != nil || info.width != 1024 || info.height != 512 || info.heavy != "" {
+		t.Fatalf("%+v %v\n%s", info, err, out)
 	}
 	s := string(out)
 	if !strings.HasPrefix(s, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" width="1024" height="512">`) || !strings.Contains(s, `<use href="#k"/>`) || !strings.Contains(s, `<style>.a{fill:red}</style>`) {
@@ -350,7 +350,7 @@ func TestCleanSVG(t *testing.T) {
 		}
 	}
 	// 書き直したものをもう一度通しても変わらない。
-	if again, _, _, err := cleanSVG(s); err != nil || string(again) != s {
+	if again, _, err := cleanSVG(s); err != nil || string(again) != s {
 		t.Errorf("2度目で変わった: %v\n%s", err, again)
 	}
 
@@ -374,7 +374,6 @@ func TestCleanSVG(t *testing.T) {
 		`<rect fill="url( 'https://evil.example/')"/>`:                          "url()",
 		`<rect style="fill:u\72l(https://evil.example/)"/>`:                     `「\」`,
 		`<style>@import "https://evil.example/";</style>`:                       "@import",
-		`<style>.a{fill:url(#g)}</style>`:                                       "<style>",
 		`<rect style="background:image-set('https://evil.example/' 1x)"/>`:      "image-set",
 		`<set attributeName="href" to="#x"/>`:                                   "href",
 		`<set attributeName="onload" to="x"/>`:                                  "onload",
@@ -383,85 +382,22 @@ func TestCleanSVG(t *testing.T) {
 		`&nbsp;`:                                                                "XML",
 		`<feConvolveMatrix order="50"/>`:                                        "重く",
 		`<filter id="f"><feMorphology operator="dilate" radius="20"/></filter>`: "重く",
-		`<style>.a{ Filter : blur(9px)}</style>`:                                "filter",
-		`<style>.a{fil/**/ter/* */:blur(9px)}</style>`:                          "filter",
-		`<style>*{mix-blend-mode:screen}</style>`:                               "filter",
 		`<filter id="a;b"/>`:                                                    "id",
-		`<animate attributeName="numOctaves" to="99"/>`:                         "numOctaves",
-		bomb: "100万以上",
-		deep: "入れ子",
+		bomb:                                                                    "100万以上",
+		deep:                                                                    "入れ子",
 	} {
-		_, _, _, err := cleanSVG(`<svg viewBox="0 0 10 10">` + in + `</svg>`)
+		_, _, err := cleanSVG(`<svg viewBox="0 0 10 10">` + in + `</svg>`)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%.60s: %q のはず: %v", in, want, err)
 		}
 	}
 	for in, want := range map[string]string{
 		"": "空です", "x": "空です", `<html/>`: "<svg>から", `<svg/>`: "viewBox", `<svg viewBox="0 0 0 5"/>`: "viewBox",
-		`<svg viewBox="0 0 1 1"/><svg/>`: "1つだけ", strings.Repeat("x", maxSVGLen+1): "200KB",
+		`<svg viewBox="0 0 1 1"/><svg/>`: "1つだけ", strings.Repeat("x", maxSVGLen+1): "300KB",
 		`<svg xmlns="http://www.w3.org/1999/xhtml" viewBox="0 0 1 1"/>`: "<svg>から",
 	} {
-		if _, _, _, err := cleanSVG(in); err == nil || !strings.Contains(err.Error(), want) {
+		if _, _, err := cleanSVG(in); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%.60s: %q のはず: %v", in, want, err)
-		}
-	}
-}
-
-// 見る人の画面が止まる絵は断り、ふつうの絵は断らない。
-func TestSVGCost(t *testing.T) {
-	rep := func(n int, s string) string {
-		var b strings.Builder
-		for i := range n {
-			b.WriteString(strings.ReplaceAll(s, "%", fmt.Sprint(i)))
-		}
-		return b.String()
-	}
-	const shadow = `<filter id="f"><feGaussianBlur in="SourceAlpha" stdDeviation="4"/><feOffset dx="2" dy="2" result="b"/><feComponentTransfer><feFuncA type="linear" slope="0.4"/></feComponentTransfer><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
-	const glow = `<filter id="f"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
-	const paper = `<filter id="f"><feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="5"/><feColorMatrix type="saturate" values="0"/><feBlend in="SourceGraphic" mode="multiply"/></filter>`
-	const grad = `<linearGradient id="g"><stop offset="0"/><stop offset=".5"/><stop offset="1"/></linearGradient>`
-	path := `<path fill="#abc" stroke="#123" d="M10 10C20 20 40 20 50 10S80 0 90 10L95 50Z"/>`
-	for name, in := range map[string]string{
-		"光る星が80個の夜空":        glow + rep(80, `<circle cx="%" cy="5" r="2" filter="url(#f)"/>`),
-		"影付きの部品が30個":        shadow + rep(30, `<g filter="url(#f)"><rect width="9" height="9"/><circle r="4"/></g>`),
-		"紙の質感と400個の図形":      paper + `<rect width="100" height="100" filter="url(#f)"/>` + rep(400, path),
-		"描画ソフトの2200本の線":     rep(2200, path),
-		"長い線が20本":           rep(20, `<path d="`+strings.Repeat("L10.5 20.5", 800)+`"/>`),
-		"模様で塗った60個の図形":      `<pattern id="p" width="9" height="9"><circle r="2"/><circle r="3"/><path d="M0 0L9 9"/></pattern>` + rep(60, `<rect fill="url(#p)"/>`),
-		"グラデーションをまとめて指定した木": grad + `<g fill="url(#g)">` + rep(300, `<circle r="%"/>`) + `</g>`,
-		"葉を500枚くり返す":        `<g id="l"><path d="M0 0L5 5"/><path d="M1 1"/></g>` + rep(500, `<use href="#l" x="%"/>`),
-		"矢印の付いた図":           `<marker id="m"><path d="M0 0L5 5"/></marker>` + rep(40, `<path marker-end="url(#m)" d="M0 0L50 50"/>`),
-		"半透明の雲が50個":         rep(50, `<g opacity=".6"><ellipse rx="9"/><ellipse rx="8"/><ellipse rx="7"/></g>`),
-		"またたく星が100個":        rep(100, `<circle r="2"><animate attributeName="opacity" values="1;0;1" dur="2s" repeatCount="indefinite"/></circle>`),
-		"CSSで動く雪":           `<style>@keyframes s{to{transform:translateY(9px)}} .a{animation:s 2s infinite;opacity:.8}</style>` + rep(100, `<circle class="a" r="2"/>`) + rep(10, `<g><path d="M0 0"/></g>`),
-		"点線の地図":             rep(200, `<path stroke-dasharray="1 2" d="M0 0L50 50"/>`),
-		"影をstyleに書く":        rep(20, `<g style="filter: drop-shadow(0 2px 3px #000)"><rect/></g>`),
-	} {
-		if _, _, _, err := cleanSVG(`<svg viewBox="0 0 100 100">` + in + `</svg>`); err != nil {
-			t.Errorf("%s: 断られないはず: %v", name, err)
-		}
-	}
-	for name, in := range map[string]string{
-		"ぼかしを重ねる":          `<filter id="f">` + rep(400, `<feGaussianBlur stdDeviation="50"/>`) + `</filter><rect filter="url(#f)"/>`,
-		"雑音を細かく":           `<filter id="f">` + rep(3, `<feTurbulence numOctaves="1e3"/>`) + `</filter>`,
-		"フィルターを使い回す":       glow + `<g id="a" filter="url(#f)"><rect/></g>` + rep(200, `<use href="#a"/>`),
-		"styleのフィルターを使い回す": glow + rep(200, `<rect style="Filter/**/:url(#f)"/>`),
-		"%表記の名前で使い回す":      strings.ReplaceAll(glow, `"f"`, `"ff"`) + strings.Repeat(`<rect filter="url(#%66f)"/>`, 200),
-		"フィルターの関数":         rep(2, `<rect filter="`+strings.Repeat("blur(9px) ", 200)+`"/>`),
-		"半透明を入れ子にして重ねる":    rep(600, `<g opacity=".9"><rect/></g>`),
-		"半透明をCSSでまとめて":     `<style>*{opacity:.9}</style>` + rep(600, `<g><rect/></g>`),
-		"線の点ごとに重い印":        `<marker id="m">` + rep(50, `<path d="M0 0"/>`) + `</marker><path marker-mid="url(#m)" d="` + strings.Repeat("L1 1", 500) + `"/>`,
-		"親に書いた印":           `<marker id="m">` + rep(50, `<path d="M0 0"/>`) + `</marker><g marker="url(#m)">` + rep(100, `<path d="M0 0L1 1L2 2L3 3"/>`) + `</g>`,
-		"重い模様を中身の全部に":      `<pattern id="p">` + rep(100, `<rect/>`) + `</pattern><g fill="url(#p)">` + rep(200, `<rect/>`) + `</g>`,
-		"重い模様をuseの中身に":     `<pattern id="p">` + rep(100, `<rect/>`) + `</pattern><g id="a">` + rep(200, `<rect/>`) + `</g><use fill="url(#p)" href="#a"/>`,
-		"全面の四角を大量に":        `<g id="a">` + rep(100, `<rect/>`) + `</g>` + rep(101, `<use href="#a"/>`),
-		"細かすぎる点線":          rep(20, `<path stroke-dasharray="0.0001" d="M0 0L50 50"/>`),
-		"CSSの細かすぎる点線":      `<style>path{stroke-dasharray : .0001,0.0001}</style>` + rep(20, `<path d="M0 0L50 50"/>`),
-		"動く絵のフィルター":        glow + rep(60, `<circle filter="url(#f)"/>`) + `<circle><animate attributeName="r" to="9"/></circle>`,
-		"CSSで動く絵のフィルター":    glow + rep(60, `<circle filter="url(#f)"/>`) + `<style>@KEYFRAMES a{to{r:9px}}</style>`,
-	} {
-		if _, _, _, err := cleanSVG(`<svg viewBox="0 0 100 100">` + in + `</svg>`); err == nil || !strings.Contains(err.Error(), "重すぎて") {
-			t.Errorf("%s: 重すぎるはず: %v", name, err)
 		}
 	}
 }

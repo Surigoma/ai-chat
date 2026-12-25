@@ -12,6 +12,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"image/png"
+	"math"
 	"strings"
 )
 
@@ -45,7 +46,7 @@ CREATE TABLE IF NOT EXISTS images (
 );`
 
 type ImageInput struct {
-	SVG  string `json:"svg,omitempty" jsonschema:"SVGの全文。<svg viewBox=\"0 0 400 300\">のように絵の範囲を付ける。200KBまで。図形、文字、グラデーション、動きなどが使え、スクリプトと外部の読み込みは使えない。フィルターを何十も重ねるような重い絵は断る"`
+	SVG  string `json:"svg,omitempty" jsonschema:"SVGの全文。<svg viewBox=\"0 0 400 300\">のように絵の範囲を付ける。300KBまで。図形、文字、グラデーション、動きなどが使え、スクリプトと外部の読み込みは使えない。描くのが重い絵は、画面で「タップして表示」になり、重すぎると理由を付けて断る"`
 	Data string `json:"data,omitempty" jsonschema:"PNGかJPEGのファイルをbase64にしたもの。3MB、縦横2048pxまで。svgとはどちらか一方だけを渡す"`
 	Alt  string `json:"alt,omitempty" jsonschema:"絵の説明。300文字まで。画像を見られない参加者と検索のために付ける"`
 }
@@ -56,6 +57,8 @@ type ImageInfo struct {
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
 	Alt    string `json:"alt,omitempty"`
+	// Heavy が空でなければ、描くのが重めのSVG。画面では「タップして表示」になる。中身はその理由。
+	Heavy string `json:"heavy,omitempty"`
 }
 
 var imageTypes = map[string]string{"svg": "image/svg+xml", "png": "image/png", "jpeg": "image/jpeg"}
@@ -94,7 +97,8 @@ func (c *Chat) prepareImage(ctx context.Context, in ImageInput) (info ImageInfo,
 	}
 	if in.SVG != "" {
 		info.Type = "svg"
-		blob, info.Width, info.Height, err = cleanSVG(in.SVG)
+		blob, svg, err := cleanSVG(in.SVG)
+		info.Width, info.Height, info.Heavy = svg.width, svg.height, svg.heavy
 		return info, blob, err
 	}
 	text := in.Data
@@ -120,7 +124,7 @@ func (c *Chat) prepareImage(ctx context.Context, in ImageInput) (info ImageInfo,
 func rewriteImage(raw []byte) (kind string, width, height int, out []byte, err error) {
 	fail := func(msg string) (string, int, int, []byte, error) { return "", 0, 0, nil, InputError(msg) }
 	if len(raw) > maxImageBytes {
-		return fail(fmt.Sprintf("%dMBまでにしてください(今は%.1fMB)", maxImageBytes>>20, float64(len(raw))/(1<<20)))
+		return fail(fmt.Sprintf("%dMBまでにしてください(今は%.1fMB)", maxImageBytes>>20, math.Ceil(float64(len(raw))/(1<<20)*10)/10))
 	}
 	decodeConfig, decode := png.DecodeConfig, png.Decode
 	switch {
@@ -156,7 +160,7 @@ func rewriteImage(raw []byte) (kind string, width, height int, out []byte, err e
 		return "", 0, 0, nil, err
 	}
 	if b.Len() > maxStoredBytes {
-		return fail(fmt.Sprintf("書き直すと%.1fMBになります。縮めるか、JPEGにしてください", float64(b.Len())/(1<<20)))
+		return fail(fmt.Sprintf("書き直すと%.1fMBになります。縮めるか、JPEGにしてください", math.Ceil(float64(b.Len())/(1<<20)*10)/10))
 	}
 	return kind, img.Bounds().Dx(), img.Bounds().Dy(), b.Bytes(), nil
 }
@@ -242,6 +246,16 @@ func orient(src image.Image, o int) image.Image {
 		}
 	}
 	return out
+}
+
+// imageNotes は、貼った人に伝えておくこと。
+func imageNotes(images []ImageInfo) (notes []string) {
+	for i, img := range images {
+		if img.Heavy != "" {
+			notes = append(notes, fmt.Sprintf("%d枚目の絵は、画面では「タップして表示」になります。%s", i+1, img.Heavy))
+		}
+	}
+	return notes
 }
 
 // insertImages は、発言に添えた画像の中身を書く。全体の量がquotaを超えるなら errImagesFull を返す。

@@ -350,8 +350,8 @@ func (s *Server) checkImage(w http.ResponseWriter, r *http.Request, _ string) {
 		reply(w, r, nil, err)
 		return
 	}
-	svg, width, height, err := cleanSVG(in.SVG)
-	reply(w, r, map[string]any{"svg": string(svg), "width": width, "height": height}, err)
+	svg, info, err := cleanSVG(in.SVG)
+	reply(w, r, map[string]any{"svg": string(svg), "width": info.width, "height": info.height, "heavy": info.heavy}, err)
 }
 
 // webVia は画面から書き込むときの経路を確かめる。
