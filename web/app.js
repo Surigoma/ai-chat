@@ -57,6 +57,7 @@ function showLogin() {
   // 共有の端末に会話を残さない
   rooms = []; current = null; unread.clear();
   $("log").replaceChildren(); $("rooms").replaceChildren(); $("results").replaceChildren();
+  sent.clear();
   clearImages();
   closeViewer();
   $("app").hidden = true;
@@ -323,6 +324,9 @@ function deadlineText(seal) {
 // 枠と回答欄は一度だけ作り、回答が届くたびに作り直すのは状態の行だけにする。
 // 書いている途中の回答欄を作り直すと、カーソルが飛び、日本語の変換も途切れるため。
 const drafts = new Map(); // 回答欄を作り直すとき(名前を変えたときなど)のための書きかけ
+// この画面から送った回答。サーバーへの問い合わせを待たずに、送った直後から読み返せるようにする。
+const sent = new Map();
+const sentKey = (id, author) => id + "\n" + author;
 
 function linkButton(text, onClick) {
   const b = el("button", "link", text);
@@ -354,6 +358,8 @@ function renderSeal(id) {
     card.append(el("div", "status"), el("div", "actions"), error);
   }
   card.querySelector(".badge").textContent = `${KIND[m.kind]}${ordinal(m)}`;
+  // 番号は、履歴を読み終えたときなどに変わることがある。
+  card.querySelector("textarea")?.setAttribute("aria-label", `封筒${ordinal(m)}への回答`);
   const { answers, result } = sealState(id);
   const names = answers.map((a) => a.author);
   card.querySelector(".status").textContent = `${unit}済み ${answers.length}${seal.needed ? " / " + seal.needed : ""}人` + (names.length ? `: ${names.join("、")}` : "");
@@ -374,17 +380,7 @@ function renderSeal(id) {
   } else {
     if (mine) {
       parts.push(el("div", "", `${author}として${unit}済みです。中身は公開まで、あなたのアカウントにだけ見えます`));
-      const own = el("div", "entry");
-      parts.push(own);
-      // 自分の回答はサーバーに問い合わせる。ほかの人の回答はサーバーが返さない。
-      api(`seals/${id}`).then((st) => {
-        const e = st.mine.find((x) => x.author === author);
-        if (!e || card.dataset.mode !== mode) return;
-        // 枠が伸びても、末尾を見ていた人は末尾に置いたままにする。
-        const follow = atBottom();
-        own.replaceChildren(el("div", "label", "あなたの" + unit), el("div", "text", poll ? `${e.choice}. ${seal.options[e.choice - 1]}` : e.body));
-        if (follow) toBottom();
-      }).catch(() => {});
+      parts.push(ownEntry(id, author, m));
     } else if (poll) {
       const row = el("div", "row");
       seal.options.forEach((o, i) => {
@@ -399,7 +395,7 @@ function renderSeal(id) {
       text.rows = 2;
       text.maxLength = 20000;
       text.placeholder = "回答(公開まで誰にも見えません。後から直せません)";
-      text.setAttribute("aria-label", `封筒${id}への回答`);
+      text.setAttribute("aria-label", `封筒${ordinal(m)}への回答`);
       text.value = drafts.get(id) ?? "";
       text.addEventListener("input", () => drafts.set(id, text.value));
       const send = el("button", "primary", "伏せて回答する");
@@ -427,6 +423,33 @@ function renderSeal(id) {
   card.querySelector(".actions").replaceChildren(...parts);
 }
 
+// ownEntry は、自分の回答を読み返す枠を作る。この画面から送ったものはすぐに出し、
+// なければサーバーに問い合わせる。ほかの人の回答はサーバーが返さない。
+function ownEntry(id, author, m) {
+  const unit = m.kind === "poll" ? "投票" : "回答";
+  const box = el("div", "entry");
+  const fill = (...parts) => {
+    // 枠が伸びても、末尾を見ていた人は末尾に置いたままにする。
+    const follow = box.isConnected && atBottom();
+    box.replaceChildren(el("div", "label", "あなたの" + unit), ...parts);
+    if (follow) toBottom();
+  };
+  const show = (e) => fill(el("div", "text", m.kind === "poll" ? `${e.choice}. ${m.seal.options[e.choice - 1]}` : e.body));
+  const load = async () => {
+    fill(el("div", "", "読み込んでいます…"));
+    try {
+      const e = (await api(`seals/${id}`)).mine.find((x) => x.author === author);
+      if (!e) throw new Error("見つかりません");
+      show(e);
+    } catch {
+      fill(el("div", "", "読み込めませんでした"), linkButton("読み込み直す", load));
+    }
+  };
+  const e = sent.get(sentKey(id, author));
+  if (e) show(e); else load();
+  return box;
+}
+
 // サーバーの理由はAIにも向けて「選択肢(options)」のように項目名を添えている。画面では外す。
 const plain = (message) => message.replace(/\([a-z_]+(\[\d+\])?\)/g, "");
 
@@ -434,12 +457,16 @@ async function sealAction(button, error, path, json) {
   if ("author" in json && !json.author) { error.textContent = "下の欄に自分の名前を入れてください"; return; }
   button.disabled = true;
   error.textContent = "";
+  // 回答したことの配信は、送信の応答より先に届くことがある。
+  const key = json.author && sentKey(path.split("/")[1], json.author);
+  if (key) sent.set(key, json);
   try {
     const res = await api(path, { json });
     if (res.posted === false || res.reason) throw new Error(res.reason);
     drafts.delete(Number(path.split("/")[1]));
     if (json.author) localStorage.setItem("author", json.author);
   } catch (err) {
+    if (key) sent.delete(key);
     error.textContent = "送れませんでした: " + plain(err.message);
     button.disabled = false;
   }
