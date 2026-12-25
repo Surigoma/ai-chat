@@ -146,26 +146,26 @@ func deadlineAfter(p *int) (string, error) {
 		m = *p
 	}
 	if m < 1 || m > maxDeadline {
-		return "", InputError(fmt.Sprintf("deadline_minutesは1〜%dにしてください(今は%d)", maxDeadline, m))
+		return "", InputError(fmt.Sprintf("締め切り(deadline_minutes)は1〜%d分にしてください(今は%d)", maxDeadline, m))
 	}
 	return time.Now().UTC().Add(time.Duration(m) * time.Minute).Format(timeFormat), nil
 }
 
 func (c *Chat) OpenEnvelope(ctx context.Context, account, via string, in EnvelopeInput) (PostResult, error) {
 	if in.Answers < 2 || in.Answers > maxNeeded {
-		return PostResult{}, InputError(fmt.Sprintf("answersは2〜%dにしてください(今は%d)", maxNeeded, in.Answers))
+		return PostResult{}, InputError(fmt.Sprintf("回答する人数(answers)は2〜%d人にしてください(今は%d)", maxNeeded, in.Answers))
 	}
 	return c.openSeal(ctx, account, via, "envelope", in.Room, in.Author, in.Question, nil, in.Answers, in.DeadlineMinutes)
 }
 
 func (c *Chat) OpenPoll(ctx context.Context, account, via string, in PollInput) (PostResult, error) {
 	if n := len(in.Options); n < minOptions || n > maxOptions {
-		return PostResult{}, InputError(fmt.Sprintf("optionsは%d〜%d個にしてください(今は%d個)", minOptions, maxOptions, n))
+		return PostResult{}, InputError(fmt.Sprintf("選択肢(options)は%d〜%d個にしてください(今は%d個)", minOptions, maxOptions, n))
 	}
 	opts := make([]string, len(in.Options))
 	seen := map[string]bool{}
 	for i, o := range in.Options {
-		o, err := cleanText(fmt.Sprintf("options[%d]", i), o, maxOptionLen)
+		o, err := cleanText(fmt.Sprintf("%d番目の選択肢(options[%d])", i+1, i), o, maxOptionLen)
 		if err != nil {
 			return PostResult{}, err
 		}
@@ -176,7 +176,7 @@ func (c *Chat) OpenPoll(ctx context.Context, account, via string, in PollInput) 
 		opts[i] = o
 	}
 	if in.Voters < 0 || in.Voters > maxVoters {
-		return PostResult{}, InputError(fmt.Sprintf("votersは1〜%dにするか、省略してください(今は%d)", maxVoters, in.Voters))
+		return PostResult{}, InputError(fmt.Sprintf("投票する人数(voters)は1〜%d人にするか、省略してください(今は%d)", maxVoters, in.Voters))
 	}
 	return c.openSeal(ctx, account, via, "poll", in.Room, in.Author, in.Question, opts, in.Voters, in.DeadlineMinutes)
 }
@@ -190,7 +190,7 @@ func (c *Chat) openSeal(ctx context.Context, account, via, kind, room, author, q
 	if err != nil {
 		return PostResult{}, err
 	}
-	if err := checkBody("question", question); err != nil {
+	if err := checkBody("問い(question)", question); err != nil {
 		return PostResult{}, err
 	}
 	deadline, err := deadlineAfter(minutes)
@@ -226,7 +226,7 @@ func (c *Chat) fullResult() PostResult {
 }
 
 func (c *Chat) Answer(ctx context.Context, account, via string, in AnswerInput) (PostResult, error) {
-	if err := checkBody("body", in.Body); err != nil {
+	if err := checkBody("回答(body)", in.Body); err != nil {
 		return PostResult{}, err
 	}
 	return c.enter(ctx, account, via, "envelope", in.ID, in.Author, in.Body, 0)
@@ -301,7 +301,7 @@ func (c *Chat) enter(ctx context.Context, account, via, kind string, id int64, a
 	}
 	if kind == "poll" {
 		if choice < 1 || choice > s.options {
-			return PostResult{}, InputError(fmt.Sprintf("choiceは1〜%dにしてください(今は%d)", s.options, choice))
+			return PostResult{}, InputError(fmt.Sprintf("選択肢の番号(choice)は1〜%dにしてください(今は%d)", s.options, choice))
 		}
 		body = strconv.Itoa(choice)
 	}

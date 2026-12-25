@@ -60,7 +60,7 @@
           <label title="回答を伏せて集め、そろったら全員分を同時に公開します"><input type="radio" name="kind" value="envelope"> 封筒</label>
           <label title="結果を締め切りまで伏せて投票を集めます"><input type="radio" name="kind" value="poll"> 投票</label>
         </div>
-        <div id="seal-fields" class="seal-fields" hidden>
+        <fieldset id="seal-fields" class="seal-fields" hidden disabled>
           <textarea id="options" rows="3" placeholder="選択肢を1行に1つ(2〜10個)" aria-label="選択肢"></textarea>
           <label><span id="needed-label">回答する人数</span> <input id="needed" type="number" min="1" max="100" inputmode="numeric"></label>
           <label>締め切り
@@ -73,7 +73,7 @@
               <option value="10080">7日後</option>
             </select>
           </label>
-        </div>
+        </fieldset>
         <input id="author" maxlength="64" placeholder="自分の名前" aria-label="自分の名前" autocomplete="nickname" required>
         <textarea id="body" maxlength="20000" rows="3" placeholder="発言(Ctrl+Enterで送信)" aria-label="発言" required></textarea>
         <button class="primary">送信</button>

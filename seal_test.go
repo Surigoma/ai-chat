@@ -129,12 +129,12 @@ func TestPoll(t *testing.T) {
 		in   PollInput
 		want string
 	}{
-		{PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A"}}, "optionsは2〜10個"},
+		{PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A"}}, "選択肢(options)は2〜10個"},
 		{PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A", " A "}}, "重複"},
-		{PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A", ""}}, "options[1]は"},
-		{PollInput{Room: "r", Author: "a", Question: " ", Options: []string{"A", "B"}}, "questionは"},
-		{PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A", "B"}, Voters: 101}, "votersは"},
-		{PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A", "B"}, DeadlineMinutes: new(0)}, "deadline_minutesは"},
+		{PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A", ""}}, "2番目の選択肢(options[1])は"},
+		{PollInput{Room: "r", Author: "a", Question: " ", Options: []string{"A", "B"}}, "問い(question)は"},
+		{PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A", "B"}, Voters: 101}, "投票する人数(voters)は"},
+		{PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A", "B"}, DeadlineMinutes: new(0)}, "締め切り(deadline_minutes)は"},
 	} {
 		if _, err := e.chat.OpenPoll(ctx, "taro", "human", c.in); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%+v: %v", c.in, err)
@@ -145,7 +145,7 @@ func TestPoll(t *testing.T) {
 	vote := func(account, author string, choice int) (PostResult, error) {
 		return e.chat.Vote(ctx, account, "mcp", VoteInput{ID: id, Author: author, Choice: choice})
 	}
-	if _, err := vote("dot", "Dot", 4); err == nil || !strings.Contains(err.Error(), "choiceは1〜3") {
+	if _, err := vote("dot", "Dot", 4); err == nil || !strings.Contains(err.Error(), "選択肢の番号(choice)は1〜3") {
 		t.Errorf("範囲外の選択肢: %v", err)
 	}
 	if _, err := e.chat.Answer(ctx, "dot", "mcp", AnswerInput{ID: id, Author: "Dot", Body: "x"}); err == nil || !strings.Contains(err.Error(), "vote_poll") {
