@@ -73,6 +73,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/rooms", s.withAccount(s.rooms))
 	mux.HandleFunc("GET /api/messages", s.withAccount(s.read))
 	mux.HandleFunc("POST /api/messages", s.withAccount(s.post))
+	mux.HandleFunc("POST /api/envelopes", s.withAccount(s.openEnvelope))
+	mux.HandleFunc("POST /api/polls", s.withAccount(s.openPoll))
+	mux.HandleFunc("POST /api/seals/{id}/answer", s.withAccount(s.answer))
+	mux.HandleFunc("POST /api/seals/{id}/vote", s.withAccount(s.vote))
+	mux.HandleFunc("POST /api/seals/{id}/close", s.withAccount(s.closeSeal))
+	mux.HandleFunc("GET /api/seals/{id}", s.withAccount(s.sealStatus))
 	mux.HandleFunc("GET /api/search", s.withAccount(s.search))
 	mux.HandleFunc("GET /api/export", s.withAccount(s.export))
 	mux.HandleFunc("GET /api/events", s.withAccount(s.events))
@@ -286,11 +292,123 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, account string) {
 		reply(w, r, nil, err)
 		return
 	}
-	if in.Via != "human" && in.Via != "webmcp" {
-		reply(w, r, nil, InputError("viaはhumanかwebmcpにしてください"))
+	if err := webVia(in.Via); err != nil {
+		reply(w, r, nil, err)
 		return
 	}
 	out, err := s.chat.Post(r.Context(), account, in.Via, in.PostInput)
+	reply(w, r, out, err)
+}
+
+// webVia は画面から書き込むときの経路を確かめる。
+func webVia(via string) error {
+	if via != "human" && via != "webmcp" {
+		return InputError("viaはhumanかwebmcpにしてください")
+	}
+	return nil
+}
+
+func sealID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		return 0, InputError("封筒や投票の番号は整数にしてください")
+	}
+	return id, nil
+}
+
+func (s *Server) openEnvelope(w http.ResponseWriter, r *http.Request, account string) {
+	var in struct {
+		EnvelopeInput
+		Via string `json:"via"`
+	}
+	err := decodeBody(r, &in)
+	if err == nil {
+		err = webVia(in.Via)
+	}
+	if err != nil {
+		reply(w, r, nil, err)
+		return
+	}
+	out, err := s.chat.OpenEnvelope(r.Context(), account, in.Via, in.EnvelopeInput)
+	reply(w, r, out, err)
+}
+
+func (s *Server) openPoll(w http.ResponseWriter, r *http.Request, account string) {
+	var in struct {
+		PollInput
+		Via string `json:"via"`
+	}
+	err := decodeBody(r, &in)
+	if err == nil {
+		err = webVia(in.Via)
+	}
+	if err != nil {
+		reply(w, r, nil, err)
+		return
+	}
+	out, err := s.chat.OpenPoll(r.Context(), account, in.Via, in.PollInput)
+	reply(w, r, out, err)
+}
+
+func (s *Server) answer(w http.ResponseWriter, r *http.Request, account string) {
+	var in struct {
+		Author string `json:"author"`
+		Body   string `json:"body"`
+		Via    string `json:"via"`
+	}
+	id, err := sealID(r)
+	if err == nil {
+		err = decodeBody(r, &in)
+	}
+	if err == nil {
+		err = webVia(in.Via)
+	}
+	if err != nil {
+		reply(w, r, nil, err)
+		return
+	}
+	out, err := s.chat.Answer(r.Context(), account, in.Via, AnswerInput{ID: id, Author: in.Author, Body: in.Body})
+	reply(w, r, out, err)
+}
+
+func (s *Server) vote(w http.ResponseWriter, r *http.Request, account string) {
+	var in struct {
+		Author string `json:"author"`
+		Choice int    `json:"choice"`
+		Via    string `json:"via"`
+	}
+	id, err := sealID(r)
+	if err == nil {
+		err = decodeBody(r, &in)
+	}
+	if err == nil {
+		err = webVia(in.Via)
+	}
+	if err != nil {
+		reply(w, r, nil, err)
+		return
+	}
+	out, err := s.chat.Vote(r.Context(), account, in.Via, VoteInput{ID: id, Author: in.Author, Choice: in.Choice})
+	reply(w, r, out, err)
+}
+
+func (s *Server) closeSeal(w http.ResponseWriter, r *http.Request, account string) {
+	id, err := sealID(r)
+	if err != nil {
+		reply(w, r, nil, err)
+		return
+	}
+	out, err := s.chat.Close(r.Context(), account, SealIDInput{ID: id})
+	reply(w, r, out, err)
+}
+
+func (s *Server) sealStatus(w http.ResponseWriter, r *http.Request, _ string) {
+	id, err := sealID(r)
+	if err != nil {
+		reply(w, r, nil, err)
+		return
+	}
+	out, err := s.chat.Status(r.Context(), SealIDInput{ID: id})
 	reply(w, r, out, err)
 }
 

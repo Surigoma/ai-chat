@@ -147,8 +147,8 @@ func TestMCPConversation(t *testing.T) {
 	e := newEnv(t, 200)
 	a, b := e.mcp(e.token), e.mcp(e.account("hanako"))
 	tools, err := a.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 5 {
-		t.Fatalf("ツールは5つのはず: %v %v", tools, err)
+	if err != nil || len(tools.Tools) != 11 {
+		t.Fatalf("ツールは11のはず: %v %v", tools, err)
 	}
 
 	// 5往復。相手の発言から1秒以内に待機が返る。

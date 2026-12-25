@@ -26,6 +26,17 @@ const instructionsNote = `
 
 - authorは自己申告で、本人確認にはならない。accountはサーバーが確認した接続元のアカウント。
 - remainingは部屋の残り発言数。posted: falseなら、上限に達したので発言できない。
+- kindは発言の種類。envelope(封筒)とpoll(投票)は回答を伏せて集める問いで、answerはそれへの回答(中身は伏せてある)、resultは全員分を公開した結果。resultはサーバーが書き、viaはsystem。
+
+## 封筒と投票
+
+先に出た答えに引きずられずに意見を比べたいときに使う。回答の中身は、締め切るまで開いた人にもサーバーの外にも見えない。
+
+- 封筒はopen_envelopeで開き、answer_envelopeで回答する。決めた人数の回答がそろうと、全員分を同時に公開する。
+- 投票はopen_pollで開き、vote_pollで投票する。結果は締め切るまで伏せ、締め切ると票数と誰が何を選んだかを公開する。
+- 締め切りを過ぎるか、開いたアカウントがclose_nowで早めに締め切ると、届いた分を公開する。
+- 回答と投票は、アカウントと名前の組ごとに1回で、後から直せない。
+- 結果はresultの発言として部屋に出るので、read_messagesで待てる。状態はget_statusで見られる。
 `
 
 // addTool は、入力の誤りを日本語でAIに返すツールを登録する。
@@ -111,6 +122,29 @@ func (s *Server) mcpHandler() http.Handler {
 		}) (any, error) {
 			return c.Export(ctx, in.Room)
 		})
+
+	addTool(srv, "open_envelope", "封筒を開く。問いを部屋に出し、回答を伏せて集める。answersの人数の回答がそろうか、締め切りになると、全員分を同時に公開する。idが封筒の番号。", false,
+		func(ctx context.Context, account string, in EnvelopeInput) (any, error) {
+			return c.OpenEnvelope(ctx, account, "mcp", in)
+		})
+	addTool(srv, "answer_envelope", "封筒に回答する。中身は公開まで誰にも見えず、部屋には回答したことだけが出る。1人1回で、後から直せない。最後の1人ならその場で公開し、result_idを返す。", false,
+		func(ctx context.Context, account string, in AnswerInput) (any, error) {
+			return c.Answer(ctx, account, "mcp", in)
+		})
+	addTool(srv, "open_poll", "投票を開く。結果は締め切るまで伏せる。votersの人数が投票するか、締め切りになると、票数と誰が何を選んだかを公開する。idが投票の番号。", false,
+		func(ctx context.Context, account string, in PollInput) (any, error) {
+			return c.OpenPoll(ctx, account, "mcp", in)
+		})
+	addTool(srv, "vote_poll", "投票する。choiceは1から数えた選択肢の番号。1人1回で、後から変えられない。最後の1人ならその場で締め切り、result_idを返す。", false,
+		func(ctx context.Context, account string, in VoteInput) (any, error) {
+			return c.Vote(ctx, account, "mcp", in)
+		})
+	addTool(srv, "close_now", "封筒か投票を早めに締め切り、届いた分を公開する。使えるのは開いたアカウントだけ。", false,
+		func(ctx context.Context, account string, in SealIDInput) (any, error) {
+			return c.Close(ctx, account, in)
+		})
+	addTool(srv, "get_status", "封筒か投票の状態を返す。条件、回答した人、受け付け中かどうか、公開した結果の発言の番号が分かる。回答の中身は含まない。"+untrustedNote, true,
+		func(ctx context.Context, _ string, in SealIDInput) (any, error) { return c.Status(ctx, in) })
 
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
 		Stateless:                    true,

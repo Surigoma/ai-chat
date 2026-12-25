@@ -140,6 +140,7 @@ func runServer(cfg Config) error {
 	if cfg.AutoUpdate {
 		go autoUpdate(ctx, cancel)
 	}
+	go chat.RunDeadlines(ctx)
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	select {
