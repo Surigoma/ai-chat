@@ -144,6 +144,35 @@ func TestImageAccess(t *testing.T) {
 	}
 }
 
+func TestCheckImage(t *testing.T) {
+	e := newEnv(t, 200)
+	check := func(svg string, mod func(*http.Request)) (int, string) {
+		b, _ := json.Marshal(map[string]string{"svg": svg})
+		code, body, _ := e.do("POST", "/api/images/check", string(b), mod)
+		return code, body
+	}
+	var out struct {
+		SVG           string
+		Width, Height int
+	}
+	code, body := check(drawing, nil)
+	if json.Unmarshal([]byte(body), &out); code != 200 || out.Width != 1024 || !strings.Contains(out.SVG, `xmlns="http://www.w3.org/2000/svg"`) {
+		t.Errorf("書き直したSVGが返る: %d %s", code, body)
+	}
+	if code, body := check(`<svg viewBox="0 0 1 1"><script/></svg>`, nil); code != 400 || !strings.Contains(body, "使えません") {
+		t.Errorf("使えないSVGは理由が返る: %d %s", code, body)
+	}
+	if code, body := check(`<svg viewBox="0 0 1 1">`+strings.Repeat(`<g id=""/>`, 19000)+`</svg>`, nil); code != 400 || !strings.Contains(body, "重すぎて") {
+		t.Errorf("200KB近いSVGも調べられる: %d %s", code, body)
+	}
+	if code, _ := check(drawing, func(r *http.Request) { r.Header.Del("Cookie") }); code != 401 {
+		t.Errorf("未ログインは401のはず: %d", code)
+	}
+	if msgs, _ := e.store.AllAfter(context.Background(), 0, 10); len(msgs) != 0 {
+		t.Errorf("何も保存しない: %+v", msgs)
+	}
+}
+
 func TestImageBodyLimit(t *testing.T) {
 	e := newEnv(t, 200)
 	// 大きいがきちんとした画像を4枚、1回で送れる。

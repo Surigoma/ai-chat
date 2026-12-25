@@ -534,14 +534,22 @@ function renderInfo() {
   $("room-info").textContent = `${all.filter(counted).length} / ${me.max_messages}件` + (names.size ? ` · 参加者: ${[...names].join("、")}` : "");
 }
 
+// 末尾を見ているか。発言欄が伸びると会話欄は縮み、その後では分からないので、動いたときに覚えておく。
+let pinned = true;
 const atBottom = () => { const l = $("log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 40; };
 function toBottom() {
   $("log").scrollTop = $("log").scrollHeight;
+  pinned = true;
   $("jump").hidden = true;
   if (current) renderInfo();
 }
 $("jump").addEventListener("click", toBottom);
-$("log").addEventListener("scroll", () => { if (atBottom()) $("jump").hidden = true; });
+$("log").addEventListener("scroll", () => {
+  pinned = atBottom();
+  if (pinned) $("jump").hidden = true;
+});
+// 画像や投票の欄を開いたり、スマホのキーボードが出たりしても、末尾を見ていた人は末尾に置く。
+new ResizeObserver(() => { if (current && pinned) toBottom(); }).observe($("log"));
 
 function receive(m) {
   lastId = Math.max(lastId, m.id);
@@ -609,12 +617,23 @@ function dropImages(items) {
 }
 function clearImages() { dropImages(images); }
 
-function addImage(item) {
+function checkRoom() {
   if (images.length >= MAX_IMAGES) throw new Error(`画像は1つの発言に${MAX_IMAGES}枚までです`);
-  item.url = URL.createObjectURL(item.blob ?? new Blob([item.svg], { type: "image/svg+xml" }));
+}
+
+function addImage(item, preview = item.blob) {
+  checkRoom();
+  item.url = URL.createObjectURL(preview);
   item.alt = "";
   images.push(item);
   renderImages();
+}
+
+// 貼れるSVGかをサーバーに確かめ、貼ったときと同じ見た目を見本に出す。
+async function addSVG(svg) {
+  checkRoom();
+  const checked = await api("images/check", { json: { svg } });
+  addImage({ svg }, new Blob([checked.svg], { type: "image/svg+xml" }));
 }
 
 function loadImage(url) {
@@ -663,7 +682,8 @@ async function addFiles(files) {
   for (const file of files) {
     preparing++;
     try {
-      addImage(file.type === "image/svg+xml" ? { svg: await file.text() } : { blob: await shrink(file) });
+      if (file.type === "image/svg+xml") await addSVG(await file.text());
+      else addImage({ blob: await shrink(file) });
     } catch (err) {
       imageError(`${file.name || "画像"}を添えられません: ${err.message}`);
     } finally {
@@ -678,21 +698,28 @@ $("image-file").addEventListener("change", () => {
   $("image-file").value = ""; // 同じ画像を選び直せるようにする
   addFiles(files);
 });
-$("write-svg").addEventListener("click", () => {
-  const open = $("svg-fields").hidden;
+function showSVG(open) {
   $("svg-fields").hidden = !open;
   $("write-svg").setAttribute("aria-expanded", String(open));
-  if (open) $("svg").focus();
+}
+$("write-svg").addEventListener("click", () => {
+  showSVG($("svg-fields").hidden);
+  if (!$("svg-fields").hidden) $("svg").focus();
 });
 $("add-svg").addEventListener("click", async () => {
   imageError("");
   const svg = $("svg").value.trim();
   if (!svg) return imageError("SVGのコードを書いてください");
+  $("add-svg").disabled = true;
+  preparing++;
   try {
-    addImage({ svg });
-    $("svg").value = "";
+    await addSVG(svg);
+    if ($("svg").value.trim() === svg) $("svg").value = "";
   } catch (err) {
-    imageError(err.message);
+    imageError("絵を添えられません: " + plain(err.message));
+  } finally {
+    preparing--;
+    $("add-svg").disabled = false;
   }
 });
 const imageFiles = (data) => composeKind() !== "message" ? [] : [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
@@ -730,7 +757,10 @@ $("post-form").addEventListener("submit", async (e) => {
   const kind = composeKind();
   $("post-error").textContent = "";
   const attached = kind === "message" ? images : [];
+  const forgotten = kind === "message" && $("svg").value.trim();
+  if (forgotten) showSVG(true);
   const problem = preparing ? "画像を準備しています。少し待ってから送ってください"
+    : forgotten ? "SVGの欄に、まだ添えていない絵があります。「絵を添える」を押すか、欄を空にしてから送ってください"
     : !body && !attached.length ? (kind === "message" ? "発言を書くか、画像を添えてください" : "問いを書いてください") : "";
   if (problem) { $("post-error").textContent = problem; return; }
   let path = "messages";
@@ -780,10 +810,7 @@ function showComposeKind() {
   $("options").hidden = $("options").disabled = kind !== "poll";
   $("attach").hidden = kind !== "message";
   renderImages();
-  if (kind !== "message") {
-    $("svg-fields").hidden = true;
-    $("write-svg").setAttribute("aria-expanded", "false");
-  }
+  if (kind !== "message") showSVG(false);
   $("needed").value = ""; // 封筒と投票で人数の意味が違うので、前の値を持ち越さない
   $("needed").required = kind === "envelope";
   $("needed").min = kind === "envelope" ? 2 : 1;
