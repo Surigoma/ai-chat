@@ -93,10 +93,14 @@ select { font: inherit; color: inherit; padding: 5px 8px; background: var(--pane
 .pic img, #images img, #viewer img { background: #fff; }
 /* 押すまで描かない絵。押した後の絵と同じ場所を取り、説明が長ければ下へ伸びる */
 .tap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: min(200px, 100%); padding: 10px; border-style: dashed; background: var(--panel); line-height: 1.5; white-space: normal; text-align: center; cursor: pointer; }
+/* 描くのを待つ間の場所取り */
+.blank { display: block; max-width: 100%; background: #fff; }
 .tap .alt { overflow-wrap: anywhere; }
 .tap strong { color: var(--accent); }
 .tap .why { color: var(--muted); font-size: 12.5px; }
 #images .note { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
+#images .note summary { cursor: pointer; }
+#images li > button:first-child { padding-inline: 0; }
 /* 画面いっぱいの幕の中央に置く。枠を中身の大きさに合わせる指定は、ブラウザによって枠が伸びる */
 #viewer { width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 12px; border: 0; background: rgb(0 0 0 / .85); color: #fff; }
 #viewer[open] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }

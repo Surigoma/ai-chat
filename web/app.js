@@ -59,7 +59,7 @@ function showLogin() {
   $("log").replaceChildren(); $("rooms").replaceChildren(); $("results").replaceChildren();
   sent.clear();
   localStorage.removeItem("careful");
-  localStorage.removeItem("drawing");
+  leftMarks().forEach(([key]) => localStorage.removeItem(key));
   clearImages();
   closeViewer();
   $("app").hidden = true;
@@ -263,37 +263,61 @@ function pictures(m) {
   const [maxW, maxH] = m.images.length > 1 ? [240, 200] : [420, 360]; // 何枚もあるときは小さく並べる
   m.images.forEach((info, i) => {
     const scale = Math.min(1, maxW / info.width, maxH / info.height);
-    const show = () => {
+    const width = Math.round(info.width * scale), height = Math.round(info.height * scale);
+    const svg = info.type === "svg";
+    const show = (guarded) => {
       const img = el("img");
-      img.loading = "lazy";
       img.width = info.width;
       img.height = info.height;
       // 読み込む前から場所を取り、末尾への追従や読み返しの位置がずれないようにする。
-      img.style.width = Math.round(info.width * scale) + "px";
+      img.style.width = width + "px";
       img.alt = info.alt || `${m.author}が貼った画像`;
-      if (info.type === "svg" && !waits) watchDrawing(m.room, img);
-      img.src = `/api/images/${m.id}/${i + 1}`;
+      const url = `/api/images/${m.id}/${i + 1}`;
       const b = el("button", "pic");
       b.type = "button";
       b.title = info.alt || "拡大する";
-      b.append(img);
-      b.addEventListener("click", () => openViewer(img, info));
+      b.addEventListener("click", () => { if (img.src) openViewer(img, info); });
+      if (guarded) {
+        const blank = el("span", "blank");
+        blank.style.width = width + "px";
+        blank.style.aspectRatio = `${info.width} / ${info.height}`;
+        b.append(blank);
+        drawWhenNear(b, {
+          room: m.room,
+          draw: () => new Promise((done) => {
+            img.addEventListener("load", done);
+            img.addEventListener("error", done);
+            img.src = url;
+            blank.replaceWith(img);
+          }),
+          skip: () => { b.replaceWith(tap()); if (pinned) toBottom(); },
+        });
+      } else {
+        img.loading = "lazy";
+        img.src = url;
+        b.append(img);
+      }
       return b;
     };
     // 重めの絵は、押した人の画面でだけ描く。<img>を作らないので、押すまで読み込みもしない。
-    const waits = info.heavy || (info.type === "svg" && isCareful(m.room));
-    box.append(waits ? tapToShow(info, scale, show) : show());
+    const tap = () => tapToShow(info, width, height, () => show(false));
+    box.append(info.heavy || (svg && isCareful(m.room)) ? tap() : show(svg));
   });
   return box;
 }
 
-function tapToShow(info, scale, show) {
+function tapToShow(info, width, height, show) {
   const b = el("button", "pic tap");
   b.type = "button";
-  b.style.width = Math.round(info.width * scale) + "px";
-  b.style.aspectRatio = `${info.width} / ${info.height}`; // 押した後の絵と同じ場所を取る
+  // 押した後の絵と同じ場所を取る。細長い絵の枠は、文字が読める幅まで広げ、高さは絵に合わせる。
+  if (width >= 200) {
+    b.style.width = width + "px";
+    b.style.aspectRatio = `${info.width} / ${info.height}`;
+  } else {
+    b.style.minHeight = height + "px";
+  }
   if (info.alt) b.append(el("span", "alt", info.alt));
-  b.append(el("strong", "", "タップして表示"), el("span", "why", info.heavy ? "描くのが重めの絵です" : "この部屋で画面が止まったので、描かずにいます"));
+  b.append(el("strong", "", "タップして表示"), el("span", "why", info.heavy ? "描くのに時間がかかるかもしれない絵です" : "この部屋で画面が止まったので、描かずにいます"));
   b.addEventListener("click", () => {
     const shown = show();
     b.replaceWith(shown);
@@ -302,42 +326,108 @@ function tapToShow(info, scale, show) {
   return b;
 }
 
-// 見積もりから漏れた重い絵で画面が止まっても、読み込み直せば部屋に戻れるようにする。
-// 絵を描き始めるときに印を残し、描き終わったら消す。印が残っていれば前回は描き終えられ
-// なかったので、その部屋のSVGを1日のあいだ「タップして表示」にする。
+// サーバーの見積もりから漏れた重い絵で画面が止まっても、開き直せば部屋に戻れるようにする。
+// SVGは近づいたものから1枚ずつ描き、読み込む前に印を残して、描き終わったら消す。描いて
+// いるあいだは、画面が更新されるたびに印も新しくする。画面が止まると印も止まるので、
+// 開き直した画面はそれを見て、その部屋のSVGを1日のあいだ「タップして表示」にする。
+const DAY = 24 * 60 * 60 * 1000;
+const STUCK = 2000; // 画面がこの間更新されなければ、止まったとみなす
+const MARK = "drawing:";
+const myMark = MARK + Math.random().toString(36).slice(2); // ほかの画面の印と混ぜない
 const store = {
   get(key) { try { return JSON.parse(localStorage.getItem(key)) ?? {}; } catch { return {}; } },
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 残せなくても表示はできる */ } },
 };
-const DAY = 24 * 60 * 60 * 1000;
-const STUCK = 4000; // これより早く閉じたときは、止まったのではなく移動したとみなす
-const drawing = { room: null, since: 0, images: new Set() };
-{
-  const left = store.get("drawing");
-  if (left.room && Date.now() - left.since < DAY) store.set("careful", { ...store.get("careful"), [left.room]: Date.now() });
-  localStorage.removeItem("drawing");
-}
-const isCareful = (room) => Date.now() - (store.get("careful")[room] ?? 0) < DAY;
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const frame = () => new Promise(requestAnimationFrame);
 
-function watchDrawing(room, img) {
-  const end = async () => {
-    // 読み込んだ後に描かれるので、画面が何度か更新されるのを待つ。
-    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
-    drawing.images.delete(img);
-    if (!drawing.images.size) localStorage.removeItem("drawing");
-  };
-  // 離れた所の絵は、近づくまで読み込まれない。読み込みが済んだときから描き終わるまでを見る。
-  img.addEventListener("load", () => {
-    if (document.hidden) return; // 裏の画面では描かれない
-    if (!drawing.images.size) drawing.since = Date.now();
-    drawing.images.add(img);
-    store.set("drawing", { room, since: drawing.since });
-    end();
-  }, { once: true });
+function isCareful(room) { return Date.now() - (store.get("careful")[room] ?? 0) < DAY; }
+function beCareful(room) {
+  const recent = Object.entries(store.get("careful")).filter(([, at]) => Date.now() - at < DAY);
+  store.set("careful", { ...Object.fromEntries(recent), [room]: Date.now() });
 }
-const leave = () => { if (Date.now() - drawing.since < STUCK) localStorage.removeItem("drawing"); };
+
+function leftMarks() {
+  return Object.keys(localStorage).filter((key) => key.startsWith(MARK)).map((key) => [key, localStorage.getItem(key)]);
+}
+// ほかの画面が描いている途中の印なら、待つあいだに新しくなるか消える。
+const checked = (async () => {
+  const left = leftMarks();
+  if (!left.length) return;
+  await pause(STUCK);
+  for (const [key, mark] of left) {
+    if (localStorage.getItem(key) !== mark) continue;
+    const { room, at } = store.get(key);
+    if (room && Date.now() - at < DAY) beCareful(room);
+    localStorage.removeItem(key);
+  }
+})();
+
+let drawing = null; // 描いている部屋と、最後に画面が更新された時刻 {room, beat, marked}
+function setMark() {
+  if (document.hidden) return; // 裏の画面では描かれない
+  drawing.marked = Date.now();
+  store.set(myMark, { room: drawing.room, at: drawing.marked });
+}
+function beat() {
+  if (drawing) {
+    if (Date.now() - drawing.beat > STUCK) beCareful(drawing.room); // 自然に戻っても、次からは押すまで描かない
+    drawing.beat = Date.now();
+    if (drawing.beat - drawing.marked > STUCK / 4) setMark();
+  }
+  if (drawingQueue) requestAnimationFrame(beat);
+}
+// 裏に回った画面は更新されないので、印を消す。止まったまま閉じられたときは残す。
+function leave() {
+  if (drawing && Date.now() - drawing.beat < STUCK) localStorage.removeItem(myMark);
+}
+function comeBack() {
+  if (!drawing || document.hidden) return;
+  drawing.beat = Date.now();
+  setMark();
+}
 addEventListener("pagehide", leave);
-document.addEventListener("visibilitychange", () => { if (document.hidden) leave(); });
+addEventListener("pageshow", comeBack);
+document.addEventListener("visibilitychange", () => { if (document.hidden) leave(); else comeBack(); });
+
+const waiting = new WeakMap(); // 近づくのを待っている絵
+const queue = [];
+const near = new IntersectionObserver((entries) => {
+  for (const { isIntersecting, target } of entries) {
+    if (!isIntersecting) continue;
+    near.unobserve(target);
+    queue.push([target, waiting.get(target)]);
+  }
+  drawQueue();
+}, { root: $("log"), rootMargin: "300px 0px" });
+
+function drawWhenNear(target, job) {
+  waiting.set(target, job);
+  near.observe(target);
+}
+
+let drawingQueue = false;
+async function drawQueue() {
+  if (drawingQueue) return;
+  drawingQueue = true;
+  await checked;
+  requestAnimationFrame(beat);
+  while (queue.length) {
+    const [target, job] = queue.shift();
+    if (!target.isConnected) continue; // 別の部屋へ移った
+    if (isCareful(job.room)) { job.skip(); continue; }
+    drawing = { room: job.room, beat: Date.now(), marked: 0 };
+    setMark();
+    // 印と枠が出てから読み込む。SVGは、読み込みが終わる前から画面を止めることがある。
+    await frame();
+    await frame();
+    await Promise.race([job.draw(), pause(10000)]);
+    for (let i = 0; i < 5; i++) await frame(); // 読み込んだ後に描かれる
+    drawing = null;
+    localStorage.removeItem(myMark);
+  }
+  drawingQueue = false;
+}
 
 function openViewer(img, info) {
   const big = $("viewer-image");
@@ -700,7 +790,11 @@ function renderImages() {
     remove.setAttribute("aria-label", `画像${i + 1}を外す`);
     remove.addEventListener("click", () => dropImages([item]));
     li.append(sample, alt, remove);
-    if (item.heavy) li.append(el("p", "note", `見る人には「タップして表示」と出ます。${item.heavy}`));
+    if (item.heavy) {
+      const note = el("details", "note");
+      note.append(el("summary", "", "見る人には「タップして表示」と出ます"), item.heavy);
+      li.append(note);
+    }
     return li;
   }));
 }

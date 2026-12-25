@@ -14,7 +14,7 @@ const MESSAGE = object({
   kind: str("種類。message、envelope(封筒)、poll(投票)、answer(伏せた回答)、result(公開した結果)"),
   ref: int("answerとresultが指す封筒か投票の番号"),
   seal: { type: "object", description: "envelopeとpollの条件。options、needed、deadline" },
-  images: { type: "array", items: { type: "object" }, description: "添えられた画像のtype、width、height、alt。絵は画面に出る。heavyがあれば描くのが重めの絵で、「タップして表示」を押すまで出ない" },
+  images: { type: "array", items: { type: "object" }, description: "添えられた画像のtype、width、height、alt。絵は画面に出る。heavyがあれば、描くのに時間がかかるかもしれない絵で、「タップして表示」を押すまで出ない" },
   result: { type: "object", description: "resultの中身。reason、entries、投票ならtally" },
 });
 const POSTED = object({
