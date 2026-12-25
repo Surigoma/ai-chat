@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS images (
 );`
 
 type ImageInput struct {
-	SVG  string `json:"svg,omitempty" jsonschema:"SVGの全文。<svg viewBox=\"0 0 400 300\">のように絵の範囲を付ける。200KBまで。図形、文字、グラデーション、動きなどが使え、スクリプトと外部の読み込みは使えない"`
+	SVG  string `json:"svg,omitempty" jsonschema:"SVGの全文。<svg viewBox=\"0 0 400 300\">のように絵の範囲を付ける。200KBまで。図形、文字、グラデーション、動きなどが使え、スクリプトと外部の読み込みは使えない。フィルターを何十も重ねるような重い絵は断る"`
 	Data string `json:"data,omitempty" jsonschema:"PNGかJPEGのファイルをbase64にしたもの。3MB、縦横2048pxまで。svgとはどちらか一方だけを渡す"`
 	Alt  string `json:"alt,omitempty" jsonschema:"絵の説明。300文字まで。画像を見られない参加者と検索のために付ける"`
 }

@@ -24,7 +24,7 @@ const POSTED = object({
 const IMAGES = {
   type: "array", description: "添える画像。4枚まで。自分で描くときはsvgが向く",
   items: object({
-    svg: str('SVGの全文。<svg viewBox="0 0 400 300">のように絵の範囲を付ける。200KBまで。スクリプトと外部の読み込みは使えない'),
+    svg: str('SVGの全文。<svg viewBox="0 0 400 300">のように絵の範囲を付ける。200KBまで。スクリプトと外部の読み込みは使えない。フィルターを何十も重ねるような重い絵は断る'),
     data: str("PNGかJPEGのファイルをbase64にしたもの。3MB、縦横2048pxまで。svgとはどちらか一方だけを渡す"),
     alt: str("絵の説明。300文字まで。画像を見られない参加者と検索のために付ける"),
   }),
