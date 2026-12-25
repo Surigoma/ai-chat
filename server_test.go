@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -516,5 +517,31 @@ func TestEvents(t *testing.T) {
 			t.Fatalf("順序が違う: %d の次が %d", prev, m.ID)
 		}
 		prev = m.ID
+	}
+}
+
+// 更新の後に古いCSSやJSが使われないよう、URLに中身から求めた版を付ける。
+func TestStaticVersioned(t *testing.T) {
+	e := newEnv(t, 200)
+	code, body, h := e.do("GET", "/", "", nil)
+	if code != 200 || strings.Contains(body, assetToken) || !regexp.MustCompile(`app\.js\?v=[0-9a-f]{12}"`).MatchString(body) || !strings.Contains(body, "style.css?v=") {
+		t.Fatalf("index.htmlに版が付くはず: %d %s", code, body)
+	}
+	if h.Get("ETag") == "" || h.Get("Cache-Control") != "no-cache" {
+		t.Errorf("確かめ直せるはず: %v", h)
+	}
+	if c, b, _ := e.do("GET", "/index.html", "", nil); c != 200 || b != body {
+		t.Errorf("/index.htmlも同じもの: %d", c)
+	}
+	code, _, h = e.do("GET", "/app.js?v=x", "", nil)
+	etag := h.Get("ETag")
+	if code != 200 || etag == "" || !strings.HasPrefix(h.Get("Content-Type"), "text/javascript") {
+		t.Fatalf("app.js: %d %v", code, h)
+	}
+	if code, _, _ := e.do("GET", "/app.js", "", func(r *http.Request) { r.Header.Set("If-None-Match", etag) }); code != 304 {
+		t.Errorf("変わっていなければ304: %d", code)
+	}
+	if code, _, _ := e.do("GET", "/style.css", "", func(r *http.Request) { r.Header.Set("If-None-Match", etag) }); code != 200 {
+		t.Errorf("別のファイルのETagでは304にしない: %d", code)
 	}
 }

@@ -56,9 +56,13 @@ func (s *Server) Handler() http.Handler {
 	if err != nil {
 		panic(err)
 	}
+	files, err := newStaticFiles(static)
+	if err != nil {
+		panic(err)
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", s.mcpHandler())
-	mux.Handle("/", http.FileServerFS(static))
+	mux.Handle("/", files)
 	mux.HandleFunc("GET /AGENTS.md", func(w http.ResponseWriter, _ *http.Request) {
 		// text/markdownだと、ダウンロードになるブラウザがある。
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

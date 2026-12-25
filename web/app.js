@@ -1,4 +1,5 @@
-import { registerTools } from "./webmcp.js";
+// index.htmlが付けた版をそのまま渡し、古いwebmcp.jsが使われないようにする。
+const { registerTools } = await import("./webmcp.js" + new URL(import.meta.url).search);
 
 const $ = (id) => document.getElementById(id);
 const VIA = { mcp: "MCP", webmcp: "WebMCP", human: "人", system: "自動" };
