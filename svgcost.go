@@ -28,7 +28,7 @@ const (
 	autoSVGCost        = 3_000 // これを超えると「タップして表示」
 	autoAnimatedCost   = 500
 	maxCSSDecls        = 2_000
-	maxDeclChecks      = 400_000 // 指定と要素の組み合わせの数。確かめる側のサーバーを守る
+	maxDeclChecks      = 400_000 // 指定と要素の組み合わせの数。長い値は20文字ごとに1つと数える。確かめる側のサーバーを守る
 )
 
 // 重さの内訳。断るときに、何を減らせばよいかを伝える。
@@ -127,11 +127,45 @@ type svgWeigher struct {
 	animated bool
 	unknown  string // 重さを見積もれない書き方
 	checks   int
+	funcs    map[string]called
+	paths    map[string]measured // <style>のdは、同じ値がいくつもの要素に効く
+}
+
+// calls は、値の中に計算式があるかと、url()が指す名前を返す。
+func (w *svgWeigher) calls(value string) (formula bool, ids []string) {
+	f, ok := w.funcs[value]
+	if !ok {
+		f.formula = cssMath.MatchString(value)
+		for _, m := range svgRef.FindAllStringSubmatch(value, -1) {
+			f.ids = append(f.ids, m[1])
+		}
+		w.funcs[value] = f
+	}
+	return f.formula, f.ids
+}
+
+type called struct {
+	formula bool
+	ids     []string
+}
+
+type measured struct {
+	points, length float64
+	box            svgBox
+}
+
+func (w *svgWeigher) path(d string) (points, length float64, box svgBox) {
+	m, ok := w.paths[d]
+	if !ok {
+		m.points, m.length, m.box = measurePath(d)
+		w.paths[d] = m
+	}
+	return m.points, m.length, m.box
 }
 
 // weighSVG は、描く重さを見積もる。重すぎるなら誤りを、押すまで描かないほうがよければその理由を返す。
 func weighSVG(root *svgNode, side float64) (heavy string, err error) {
-	w := &svgWeigher{ids: map[string]*svgNode{}, css: map[string][]xml.Attr{}, side: side}
+	w := &svgWeigher{ids: map[string]*svgNode{}, css: map[string][]xml.Attr{}, paths: map[string]measured{}, funcs: map[string]called{}, side: side}
 	if err := w.index(root); err != nil {
 		return "", err
 	}
@@ -409,7 +443,6 @@ var (
 	cssMath    = regexp.MustCompile(`(?i)\b(calc|var|env|attr|min|max|clamp|if)\(`)
 	cssFunc    = regexp.MustCompile(`(?i)(blur|drop-shadow|brightness|contrast|grayscale|hue-rotate|invert|opacity|saturate|sepia)\(`)
 	cssUnit    = regexp.MustCompile(`(?i)\d(em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|in|pt|pc|q|%)\b`)
-	svgNumber  = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?`)
 )
 
 const (
@@ -559,7 +592,10 @@ func (w *svgWeigher) declarations(n *svgNode) ([]xml.Attr, error) {
 		}
 	}
 	out = append(out, n.extra...)
-	if w.checks += len(out); w.checks > maxDeclChecks {
+	for _, a := range out {
+		w.checks += 1 + len(a.Value)/20
+	}
+	if w.checks > maxDeclChecks {
 		return nil, InputError("SVGの<style>が複雑すぎます。同じ要素に効く指定を減らしてください")
 	}
 	return out, nil
@@ -622,7 +658,7 @@ func (w *svgWeigher) weigh(n *svgNode) (*svgDrawing, error) {
 		name, value := a.Name.Local, a.Value
 		switch name {
 		case "d":
-			p, l, b := measurePath(value)
+			p, l, b := w.path(value)
 			points, length = points+p, length+l
 			shape.include(b, !shape.sized)
 		case "points":
@@ -683,14 +719,15 @@ func (w *svgWeigher) weigh(n *svgNode) (*svgDrawing, error) {
 			}
 		}
 		if strings.Contains(value, "(") {
-			if cssMath.MatchString(value) {
+			formula, ids := w.calls(value)
+			if formula {
 				if name == "stroke-dasharray" {
 					return nil, errDash
 				}
 				w.doubt("計算式")
 			}
-			for _, m := range svgRef.FindAllStringSubmatch(value, -1) {
-				if x := w.find(m[1]); x != nil {
+			for _, id := range ids {
+				if x := w.find(id); x != nil {
 					refs = append(refs, ref{name, x})
 				}
 			}
@@ -805,7 +842,7 @@ func (n *svgNode) filterGrow() float64 {
 // splitUnit は、数字の大きさと、続く単位に分ける。
 func splitUnit(s string) (float64, string) {
 	s = strings.TrimSpace(s)
-	m := svgNumber.FindString(s)
+	m := s[:numberLen(s)]
 	f, _ := strconv.ParseFloat(m, 64)
 	return min(math.Abs(f), 1e30), strings.TrimSpace(s[len(m):])
 }
@@ -813,7 +850,7 @@ func splitUnit(s string) (float64, string) {
 // size は、図形の大きさの指定を読む。割合は絵の範囲に対する値とする。
 func (w *svgWeigher) size(name, s string) float64 {
 	s = strings.ToLower(strings.TrimSpace(s))
-	m := svgNumber.FindString(s)
+	m := s[:numberLen(s)]
 	v, err := strconv.ParseFloat(m, 64)
 	if err != nil {
 		if s != "" && s != "auto" && s != "none" && s != "inherit" {
@@ -1001,13 +1038,47 @@ func (p *pathReader) command() (byte, bool) {
 
 func (p *pathReader) number() (float64, bool) {
 	p.skip()
-	m := svgNumber.FindString(p.s)
+	m := p.s[:numberLen(p.s)]
 	if m == "" {
 		return 0, false
 	}
 	p.s = p.s[len(m):]
 	v, _ := strconv.ParseFloat(m, 64) // 大きすぎる値は無限大になる
 	return min(max(v, -1e30), 1e30), true
+}
+
+// numberLen は、先頭にある数の長さを返す。なければ0。点の多い線でも速いよう、正規表現を使わない。
+func numberLen(s string) int {
+	digits := func(i int) int {
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		return i
+	}
+	i := 0
+	if i < len(s) && (s[i] == '+' || s[i] == '-') {
+		i++
+	}
+	end := digits(i)
+	found := end > i
+	if end < len(s) && s[end] == '.' {
+		if e := digits(end + 1); e > end+1 || found {
+			found, end = true, e
+		}
+	}
+	if !found {
+		return 0
+	}
+	if end < len(s) && (s[end] == 'e' || s[end] == 'E') {
+		i = end + 1
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		if e := digits(i); e > i {
+			end = e
+		}
+	}
+	return end
 }
 
 func (p *pathReader) flag() (bool, bool) {

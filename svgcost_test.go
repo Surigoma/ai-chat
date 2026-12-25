@@ -165,13 +165,15 @@ func TestSVGCost(t *testing.T) {
 // 確かめるサーバーの側が、小さなSVGで長く止まらない。
 func TestSVGCostIsQuick(t *testing.T) {
 	for name, body := range map[string]string{
-		"効く指定が多い": `<style>` + repeat(2000, `*{x:1}`) + `</style>` + repeat(20000, `<g/>`),
-		"同じclass": `<style>` + repeat(1900, `.a{x:1}`) + `</style>` + repeat(15000, `<g class="a"/>`),
-		"指定が多すぎる": `<style>` + repeat(9000, `.a%{x:1}`) + `</style>`,
-		"かっこの入れ子": `<style>a` + strings.Repeat("(", 50000) + strings.Repeat(")", 50000) + `{x:1}</style>`,
-		"数字の並び":   `<path d="M` + strings.Repeat("1", 250000) + `"/>`,
-		"短い命令":    `<path d="M0 0` + strings.Repeat("h1v1", 60000) + `"/>`,
-		"参照の多い値":  `<rect fill="` + strings.Repeat("url(#a) ", 30000) + `"/>`,
+		"効く指定が多い":      `<style>` + repeat(2000, `*{x:1}`) + `</style>` + repeat(20000, `<g/>`),
+		"同じclass":      `<style>` + repeat(1900, `.a{x:1}`) + `</style>` + repeat(15000, `<g class="a"/>`),
+		"指定が多すぎる":      `<style>` + repeat(9000, `.a%{x:1}`) + `</style>`,
+		"かっこの入れ子":      `<style>a` + strings.Repeat("(", 50000) + strings.Repeat(")", 50000) + `{x:1}</style>`,
+		"数字の並び":        `<path d="M` + strings.Repeat("1", 250000) + `"/>`,
+		"短い命令":         `<path d="M0 0` + strings.Repeat("h1v1", 60000) + `"/>`,
+		"長いdが多くの要素に効く": `<style>path{d:path("` + strings.Repeat("h1v1", 40000) + `")}</style>` + repeat(15000, `<path/>`),
+		"長い値が多くの要素に効く": `<style>g{fill:` + strings.Repeat("blur(1) ", 18000) + `}</style>` + repeat(30000, `<g/>`),
+		"参照の多い値":       `<rect fill="` + strings.Repeat("url(#a) ", 30000) + `"/>`,
 	} {
 		start := time.Now()
 		_, _, err := cleanSVG(svgCase(body))
