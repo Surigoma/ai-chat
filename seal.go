@@ -27,6 +27,7 @@ import (
 const (
 	maxNeeded       = 50
 	maxVoters       = 100
+	maxEntries      = 100 // 1つの封筒や投票が受け付ける回答の数。回答は部屋の上限に数えないため
 	minOptions      = 2
 	maxOptions      = 10
 	maxOptionLen    = 100
@@ -99,10 +100,11 @@ type CloseResult struct {
 	Reason   string `json:"reason,omitempty"`
 }
 
-// SealStatus は封筒か投票の今の状態。回答の中身は公開まで含めない。
+// SealStatus は封筒か投票の今の状態。ほかの人の回答の中身は公開まで含めない。
 type SealStatus struct {
 	ID       int64         `json:"id"`
-	Kind     string        `json:"kind"` // envelopeかpoll
+	Number   int           `json:"number"` // 部屋の中で何番目の封筒か投票か。表示に使う
+	Kind     string        `json:"kind"`   // envelopeかpoll
 	Room     string        `json:"room"`
 	Author   string        `json:"author"`  // 開いた人
 	Account  string        `json:"account"` // 開いたアカウント。早めに締め切れるのはこのアカウントだけ
@@ -111,6 +113,7 @@ type SealStatus struct {
 	Needed   int           `json:"needed,omitempty"`
 	Deadline string        `json:"deadline"`
 	Answered []Participant `json:"answered"`            // 回答した人。届いた順
+	Mine     []Entry       `json:"mine"`                // 問い合わせたアカウントの回答。公開前でも本人には見える
 	Open     bool          `json:"open"`                // まだ受け付けているか
 	ResultID int64         `json:"result_id,omitempty"` // 公開した結果の発言
 }
@@ -214,11 +217,15 @@ func (c *Chat) openSeal(ctx context.Context, account, via, kind, room, author, q
 		id, kind, room, account, len(options), needed, deadline); err != nil {
 		return PostResult{}, err
 	}
+	num, err := sealNumber(ctx, tx, sealRow{id: id, kind: kind, room: room})
+	if err != nil {
+		return PostResult{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return PostResult{}, err
 	}
 	c.notify()
-	return PostResult{Posted: true, ID: id, Remaining: remaining}, nil
+	return PostResult{Posted: true, ID: id, Remaining: remaining, Number: num}, nil
 }
 
 func (c *Chat) fullResult() PostResult {
@@ -312,9 +319,20 @@ func (c *Chat) enter(ctx context.Context, account, via, kind string, id int64, a
 	if dup > 0 {
 		return PostResult{Reason: fmt.Sprintf("%sは、このアカウントの%sとしてもう回答しています。回答は1人1回で、後から直せません", label, author)}, nil
 	}
-	placeholder := fmt.Sprintf("封筒%dに回答しました。中身は公開まで伏せています。", id)
+	var entries int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM entries WHERE seal_id = ?`, id).Scan(&entries); err != nil {
+		return PostResult{}, err
+	}
+	if entries >= maxEntries {
+		return PostResult{Reason: fmt.Sprintf("この%sは回答の数の上限(%d件)に達しました", label, maxEntries)}, nil
+	}
+	num, err := sealNumber(ctx, tx, s)
+	if err != nil {
+		return PostResult{}, err
+	}
+	placeholder := fmt.Sprintf("封筒%dに回答しました。中身は公開まで伏せています。", num)
 	if kind == "poll" {
-		placeholder = fmt.Sprintf("投票%dに投票しました。結果は締め切りまで伏せています。", id)
+		placeholder = fmt.Sprintf("投票%dに投票しました。結果は締め切りまで伏せています。", num)
 	}
 	mid, remaining, err := insertTx(ctx, tx, Message{Room: s.room, Author: author, Body: placeholder, Via: via, Account: account, Kind: "answer", Ref: id}, c.max)
 	if errors.Is(err, errRoomFull) {
@@ -344,6 +362,21 @@ func (c *Chat) enter(ctx context.Context, account, via, kind string, id int64, a
 	}
 	c.notify()
 	return out, nil
+}
+
+// sealNumber は、封筒か投票が部屋の中で何番目かを返す。番号(id)は全部屋の通し番号で
+// 大きくなりやすいので、表示にはこちらを使う。
+func sealNumber(ctx context.Context, q querier, s sealRow) (int, error) {
+	rows, err := q.QueryContext(ctx, `SELECT COUNT(*) FROM seals WHERE room = ? AND kind = ? AND id <= ?`, s.room, s.kind, s.id)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var n int
+	if rows.Next() {
+		err = rows.Scan(&n)
+	}
+	return n, errors.Join(err, rows.Err())
 }
 
 func loadEntries(ctx context.Context, q querier, id int64) ([]Entry, error) {
@@ -388,8 +421,12 @@ func closeTx(ctx context.Context, tx *sql.Tx, s sealRow, reason string, max int)
 			}
 		}
 	}
+	num, err := sealNumber(ctx, tx, s)
+	if err != nil {
+		return 0, err
+	}
 	id, _, err := insertTx(ctx, tx, Message{
-		Room: s.room, Author: systemAuthor, Body: resultText(s, parent, res), Via: "system", Account: "", Kind: "result", Ref: s.id, Result: res,
+		Room: s.room, Author: systemAuthor, Body: resultText(s, num, parent, res), Via: "system", Account: "", Kind: "result", Ref: s.id, Result: res,
 	}, max)
 	if err != nil {
 		return 0, err
@@ -401,7 +438,7 @@ func closeTx(ctx context.Context, tx *sql.Tx, s sealRow, reason string, max int)
 }
 
 // resultText は、MCPで読むAIと書き出しのための結果の本文。画面は構造化した値から描く。
-func resultText(s sealRow, parent Message, r *ResultInfo) string {
+func resultText(s sealRow, num int, parent Message, r *ResultInfo) string {
 	var b strings.Builder
 	question, _, more := strings.Cut(strings.TrimSpace(parent.Body), "\n")
 	if utf8.RuneCountInString(question) > 80 {
@@ -417,7 +454,7 @@ func resultText(s sealRow, parent Message, r *ResultInfo) string {
 			"deadline": fmt.Sprintf("締め切りになりました。届いた回答は%d件です", n),
 			"early":    fmt.Sprintf("開いた人が早めに締め切りました。届いた回答は%d件です", n),
 		}[r.Reason]
-		fmt.Fprintf(&b, "封筒%d(%sさん)を公開しました。%s。\n問い: %s\n", s.id, parent.Author, why, question)
+		fmt.Fprintf(&b, "封筒%d(番号%d、%sさん)を公開しました。%s。\n問い: %s\n", num, s.id, parent.Author, why, question)
 		if n == 0 {
 			b.WriteString("\n回答はありませんでした。\n")
 		}
@@ -431,7 +468,7 @@ func resultText(s sealRow, parent Message, r *ResultInfo) string {
 		"deadline": fmt.Sprintf("締め切りになりました。投票は%d人です", n),
 		"early":    fmt.Sprintf("開いた人が早めに締め切りました。投票は%d人です", n),
 	}[r.Reason]
-	fmt.Fprintf(&b, "投票%d(%sさん)の結果です。%s。\n問い: %s\n", s.id, parent.Author, why, question)
+	fmt.Fprintf(&b, "投票%d(番号%d、%sさん)の結果です。%s。\n問い: %s\n", num, s.id, parent.Author, why, question)
 	for i, opt := range parent.Seal.Options {
 		var who []string
 		for _, e := range r.Entries {
@@ -495,7 +532,7 @@ func (c *Chat) Close(ctx context.Context, account string, in SealIDInput) (Close
 }
 
 // Status は封筒か投票の状態を返す。回答の中身は、公開した後も結果の発言で読む。
-func (c *Chat) Status(ctx context.Context, in SealIDInput) (SealStatus, error) {
+func (c *Chat) Status(ctx context.Context, account string, in SealIDInput) (SealStatus, error) {
 	s, err := loadSeal(ctx, c.store.db, in.ID)
 	if err != nil {
 		return SealStatus{}, err
@@ -512,13 +549,25 @@ func (c *Chat) Status(ctx context.Context, in SealIDInput) (SealStatus, error) {
 	if err != nil {
 		return SealStatus{}, err
 	}
+	num, err := sealNumber(ctx, c.store.db, s)
+	if err != nil {
+		return SealStatus{}, err
+	}
 	out := SealStatus{
-		ID: s.id, Kind: s.kind, Room: s.room, Author: p.Author, Account: s.account, Question: p.Body,
-		Options: p.Seal.Options, Needed: s.needed, Deadline: s.deadline, Answered: []Participant{},
+		ID: s.id, Number: num, Kind: s.kind, Room: s.room, Author: p.Author, Account: s.account, Question: p.Body,
+		Options: p.Seal.Options, Needed: s.needed, Deadline: s.deadline, Answered: []Participant{}, Mine: []Entry{},
 		Open: !s.resultID.Valid, ResultID: s.resultID.Int64,
 	}
 	for _, e := range entries {
 		out.Answered = append(out.Answered, Participant{e.Author, e.Account})
+		// 自分のアカウントの回答だけは、公開前でも読み返せる。
+		if e.Account == account {
+			if s.kind == "poll" {
+				e.Choice, _ = strconv.Atoi(e.Body)
+				e.Body = ""
+			}
+			out.Mine = append(out.Mine, e)
+		}
 	}
 	return out, nil
 }

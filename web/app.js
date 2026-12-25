@@ -261,6 +261,16 @@ function sealState(id) {
   return { answers, result };
 }
 
+// 部屋の上限に数える発言か。サーバーの countedSQL と同じにする。
+const counted = (m) => m.via !== "system" && m.kind !== "answer";
+
+// 封筒や投票が、部屋の中で何番目か。idは全部屋の通し番号なので、表示にはこちらを使う。
+function ordinal(m) {
+  let n = 0;
+  for (const x of current.messages.values()) if (x.kind === m.kind && x.id <= m.id) n++;
+  return n;
+}
+
 function deadlineText(seal) {
   return "締め切り " + time(seal.deadline);
 }
@@ -285,7 +295,7 @@ function renderSeal(id) {
   const unit = poll ? "投票" : "回答";
   if (!card.firstChild) {
     const label = el("div", "label");
-    label.append(el("span", "badge", `${KIND[m.kind]}${m.id}`));
+    label.append(el("span", "badge", `${KIND[m.kind]}${ordinal(m)}`));
     label.append(el("span", "", seal.needed ? `${seal.needed}人の${unit}がそろうと公開` : "締め切りで公開"));
     label.append(el("span", "", deadlineText(seal)));
     card.append(label);
@@ -317,7 +327,15 @@ function renderSeal(id) {
     parts.push(el("div", "", "締め切りを過ぎました。まもなく公開します"));
   } else {
     if (mine) {
-      parts.push(el("div", "", `${author}として${unit}済みです。中身は公開まで伏せています`));
+      parts.push(el("div", "", `${author}として${unit}済みです。中身は公開まで、あなたのアカウントにだけ見えます`));
+      const own = el("div", "entry");
+      parts.push(own);
+      // 自分の回答はサーバーに問い合わせる。ほかの人の回答はサーバーが返さない。
+      api(`seals/${id}`).then((st) => {
+        const e = st.mine.find((x) => x.author === author);
+        if (!e || card.dataset.mode !== mode) return;
+        own.replaceChildren(el("div", "label", "あなたの" + unit), el("div", "text", poll ? `${e.choice}. ${seal.options[e.choice - 1]}` : e.body));
+      }).catch(() => {});
     } else if (poll) {
       const row = el("div", "row");
       seal.options.forEach((o, i) => {
@@ -350,7 +368,7 @@ function renderSeal(id) {
       close.type = "button";
       close.addEventListener("click", () => {
         const n = sealState(id).answers.length;
-        if (confirm(`${KIND[m.kind]}${id}を締め切り、届いた${n}人分を公開しますか?`)) sealAction(close, error, `seals/${id}/close`, {});
+        if (confirm(`${KIND[m.kind]}${ordinal(m)}を締め切り、届いた${n}人分を公開しますか?`)) sealAction(close, error, `seals/${id}/close`, {});
       });
       const row = el("div", "row");
       row.append(close);
@@ -384,7 +402,7 @@ function resultCard(m) {
   const card = el("div", "card");
   const label = el("div", "label");
   const kind = r.tally ? "投票" : "封筒";
-  label.append(el("span", "badge", `${kind}${m.ref}の結果`));
+  label.append(el("span", "badge", `${kind}${parent ? ordinal(parent) : ""}の結果`));
   const why = { all: "人数がそろいました", deadline: "締め切りになりました", early: "早めに締め切りました" }[r.reason] ?? r.reason;
   label.append(el("span", "", why));
   label.append(linkButton("問いを見る ↑", () => go(m.room, m.ref)));
@@ -424,9 +442,9 @@ $("author").addEventListener("change", () => {
 });
 
 function renderInfo() {
-  const counted = [...current.messages.values()].filter((m) => m.via !== "system");
-  const names = new Set(counted.map((m) => m.author));
-  $("room-info").textContent = `${counted.length} / ${me.max_messages}件` + (names.size ? ` · 参加者: ${[...names].join("、")}` : "");
+  const all = [...current.messages.values()];
+  const names = new Set(all.filter((m) => m.via !== "system").map((m) => m.author));
+  $("room-info").textContent = `${all.filter(counted).length} / ${me.max_messages}件` + (names.size ? ` · 参加者: ${[...names].join("、")}` : "");
 }
 
 const atBottom = () => { const l = $("log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 40; };
@@ -449,6 +467,15 @@ function receive(m) {
     }
   } else {
     unread.add(m.room);
+  }
+  // 一覧の件数と順番はその場で直し、少し後にサーバーの値で確かめる。
+  const i = rooms.findIndex((r) => r.room === m.room);
+  if (i >= 0 && rooms[i].last_message_at < m.created_at) {
+    const [r] = rooms.splice(i, 1);
+    if (counted(m)) r.messages++;
+    r.last_message_at = m.created_at;
+    rooms.unshift(r);
+    renderRooms();
   }
   refreshRooms();
 }

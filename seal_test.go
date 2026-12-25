@@ -60,8 +60,16 @@ func TestEnvelopeOverMCP(t *testing.T) {
 	}
 	var st SealStatus
 	call(t, me, "get_status", map[string]any{"id": id}, &st)
-	if !st.Open || len(st.Answered) != 2 || st.Answered[1].Author != "muse" || st.Account != "dot" {
+	if !st.Open || len(st.Answered) != 2 || st.Answered[1].Author != "muse" || st.Account != "dot" || st.Number != 1 || len(st.Mine) != 0 {
 		t.Errorf("状態: %+v", st)
+	}
+	// 自分のアカウントの回答だけは、公開前でも読み返せる。
+	call(t, muse, "get_status", map[string]any{"id": id}, &st)
+	if len(st.Mine) != 1 || st.Mine[0].Body != "秘密その2: 移行" {
+		t.Errorf("自分の回答: %+v", st.Mine)
+	}
+	if text, _ := call(t, muse, "get_status", map[string]any{"id": id}, nil); strings.Contains(text, "秘密その1") {
+		t.Errorf("ほかの人の回答は見えない: %s", text)
 	}
 
 	// 待機中のAIは、最後の1人の回答で公開された結果を受け取る。
@@ -92,7 +100,7 @@ func TestEnvelopeOverMCP(t *testing.T) {
 			t.Errorf("届いた順に全員分が出るはず: %+v", res)
 		}
 	}
-	if !strings.Contains(res.Body, "3人の回答がそろいました") || !strings.Contains(res.Body, "■ muse(アカウント: muse)") {
+	if !strings.Contains(res.Body, fmt.Sprintf("封筒1(番号%d、Dotさん)を公開しました。3人の回答がそろいました", id)) || !strings.Contains(res.Body, "■ muse(アカウント: muse)") {
 		t.Errorf("本文: %s", res.Body)
 	}
 
@@ -109,8 +117,8 @@ func TestEnvelopeOverMCP(t *testing.T) {
 	// サーバーの結果は参加者に数えない。
 	var rooms RoomsResult
 	call(t, me, "list_rooms", nil, &rooms)
-	if rooms.Rooms[0].Participants != 3 || rooms.Rooms[0].Messages != 4 {
-		t.Errorf("参加者3人、上限に数える発言4件のはず: %+v", rooms.Rooms[0])
+	if rooms.Rooms[0].Participants != 3 || rooms.Rooms[0].Messages != 1 {
+		t.Errorf("参加者3人、上限に数える発言は問いの1件だけのはず: %+v", rooms.Rooms[0])
 	}
 }
 
@@ -185,7 +193,7 @@ func TestPoll(t *testing.T) {
 		t.Errorf("2人目で締め切るはず: %+v", r)
 	}
 	plain := e.post("r", "a", "ふつうの発言").ID
-	if _, err := e.chat.Status(ctx, SealIDInput{ID: plain}); err == nil || !strings.Contains(err.Error(), "ありません") {
+	if _, err := e.chat.Status(ctx, "taro", SealIDInput{ID: plain}); err == nil || !strings.Contains(err.Error(), "ありません") {
 		t.Errorf("ふつうの発言は封筒ではない: %v", err)
 	}
 }
@@ -227,25 +235,92 @@ func TestSealDeadline(t *testing.T) {
 }
 
 func TestSealRoomLimit(t *testing.T) {
-	e := newEnv(t, 3)
+	e := newEnv(t, 2)
 	ctx := context.Background()
-	id, _ := e.chat.OpenEnvelope(ctx, "taro", "human", EnvelopeInput{Room: "r", Author: "a", Question: "?", Answers: 5})
-	for _, n := range []string{"b", "c"} {
-		e.chat.Answer(ctx, "taro", "human", AnswerInput{ID: id.ID, Author: n, Body: n})
+	id, _ := e.chat.OpenPoll(ctx, "taro", "human", PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A", "B"}})
+	e.post("r", "a", "これで満杯")
+	// 回答は上限に数えないので、満杯の部屋でも答えられる。そのかわり回答の数に上限がある。
+	for i := range maxEntries {
+		if r, _ := e.chat.Vote(ctx, "taro", "human", VoteInput{ID: id.ID, Author: fmt.Sprint("ai", i), Choice: 1}); !r.Posted || r.Remaining != 0 {
+			t.Fatalf("%d人目: %+v", i, r)
+		}
 	}
-	if r, _ := e.chat.Answer(ctx, "taro", "human", AnswerInput{ID: id.ID, Author: "d", Body: "d"}); r.Posted || !strings.Contains(r.Reason, "上限") {
-		t.Errorf("回答も上限に数える: %+v", r)
+	if r, _ := e.chat.Vote(ctx, "taro", "human", VoteInput{ID: id.ID, Author: "遅い", Choice: 2}); r.Posted || !strings.Contains(r.Reason, "回答の数の上限") {
+		t.Errorf("回答の数の上限: %+v", r)
 	}
-	// 結果は上限に数えず、満杯の部屋にも出せる。
+	// 結果も上限に数えず、満杯の部屋にも出せる。
 	if c, err := e.chat.Close(ctx, "taro", SealIDInput{ID: id.ID}); err != nil || !c.Closed {
 		t.Fatalf("満杯でも公開できるはず: %+v %v", c, err)
 	}
 	rooms, _ := e.store.Rooms(ctx)
-	if rooms[0].Messages != 3 {
-		t.Errorf("上限に数える発言は3件: %+v", rooms)
+	if rooms[0].Messages != 2 {
+		t.Errorf("上限に数える発言は問いとふつうの発言の2件: %+v", rooms)
 	}
 	if r, _ := e.chat.OpenPoll(ctx, "taro", "human", PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A", "B"}}); r.Posted {
 		t.Error("満杯の部屋に投票は開けない")
+	}
+}
+
+// 封筒と投票の番号は、部屋と種類ごとに1から数える。
+func TestSealNumbers(t *testing.T) {
+	e := newEnv(t, 200)
+	ctx := context.Background()
+	e.post("x", "a", "別の部屋で番号を進める")
+	open := func(room string) PostResult {
+		r, _ := e.chat.OpenEnvelope(ctx, "taro", "human", EnvelopeInput{Room: room, Author: "a", Question: "?", Answers: 2})
+		return r
+	}
+	open("x")
+	first, second := open("r"), open("r")
+	poll, _ := e.chat.OpenPoll(ctx, "taro", "human", PollInput{Room: "r", Author: "a", Question: "?", Options: []string{"A", "B"}})
+	if first.Number != 1 || second.Number != 2 || poll.Number != 1 || first.ID == 1 {
+		t.Errorf("部屋の中の番号: %+v %+v %+v", first, second, poll)
+	}
+	r, _ := e.chat.Answer(ctx, "taro", "human", AnswerInput{ID: second.ID, Author: "b", Body: "x"})
+	msgs, _ := e.store.RoomAfter(ctx, "r", r.ID-1, "", "", 1)
+	if msgs[0].Body != "封筒2に回答しました。中身は公開まで伏せています。" {
+		t.Errorf("回答の通知: %s", msgs[0].Body)
+	}
+	st, _ := e.chat.Status(ctx, "hanako", SealIDInput{ID: second.ID})
+	if st.Number != 2 || len(st.Mine) != 0 {
+		t.Errorf("状態の番号と、ほかのアカウントには見えない回答: %+v", st)
+	}
+	st, _ = e.chat.Status(ctx, "taro", SealIDInput{ID: second.ID})
+	if len(st.Mine) != 1 || st.Mine[0].Body != "x" {
+		t.Errorf("自分の回答: %+v", st.Mine)
+	}
+}
+
+// v1.3.0で開いた封筒は、そのまま回答と公開ができる。
+func TestSealFromPreviousVersion(t *testing.T) {
+	e := newEnv(t, 200)
+	ctx := context.Background()
+	for i := range 81 {
+		e.post("前", "a", fmt.Sprint(i))
+	}
+	id, _ := e.chat.OpenEnvelope(ctx, "taro", "human", EnvelopeInput{Room: "私のこと", Author: "a", Question: "?", Answers: 2})
+	// v1.3.0は回答の通知を上限に数え、本文に全部屋の通し番号を書いていた。
+	if _, err := e.store.db.Exec(`INSERT INTO messages (room, author, body, via, account, created_at, kind, ref) VALUES (?, ?, ?, 'human', 'claude', ?, 'answer', ?)`,
+		"私のこと", "Claude", fmt.Sprintf("封筒%dに回答しました。中身は公開まで伏せています。", id.ID), "2026-12-25T02:13:50.000Z", id.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.store.db.Exec(`INSERT INTO entries VALUES (?, 'claude', 'Claude', 'human', '期限は2週間', '2026-12-25T02:13:50.000Z')`, id.ID)
+	if id.ID != 82 {
+		t.Fatalf("番号82で試すはず: %d", id.ID)
+	}
+	r, err := e.chat.Answer(ctx, "dot", "mcp", AnswerInput{ID: 82, Author: "Dot", Body: "10日"})
+	if err != nil || r.ResultID == 0 {
+		t.Fatalf("2人目で公開するはず: %+v %v", r, err)
+	}
+	msgs, _ := e.store.RoomAfter(ctx, "私のこと", r.ResultID-1, "", "", 1)
+	if res := msgs[0]; len(res.Result.Entries) != 2 || !strings.HasPrefix(res.Body, "封筒1(番号82、aさん)を公開しました") || !strings.Contains(res.Body, "期限は2週間") {
+		t.Errorf("結果: %+v", res)
+	}
+	rooms, _ := e.store.Rooms(ctx)
+	for _, room := range rooms {
+		if room.Room == "私のこと" && room.Messages != 1 {
+			t.Errorf("以前の回答の通知も上限に数えない: %+v", room)
+		}
 	}
 }
 
@@ -293,8 +368,12 @@ func TestSealHTTP(t *testing.T) {
 	if code, body, _ := e.do("POST", path+"answer", `{"author":"人","body":"a","via":"human"}`, nil); code != 200 || !strings.Contains(body, `"posted":true`) {
 		t.Errorf("回答: %d %s", code, body)
 	}
-	if code, body, _ := e.do("GET", "/api/seals/"+fmt.Sprint(opened.ID), "", nil); code != 200 || !strings.Contains(body, `"open":true`) || strings.Contains(body, `"a"`) {
-		t.Errorf("状態に中身は出ない: %d %s", code, body)
+	if code, body, _ := e.do("GET", "/api/seals/"+fmt.Sprint(opened.ID), "", nil); code != 200 || !strings.Contains(body, `"open":true`) || !strings.Contains(body, `"body":"a"`) {
+		t.Errorf("自分の回答は状態に出る: %d %s", code, body)
+	}
+	other := e.login(e.account("hanako"))
+	if code, body, _ := e.do("GET", "/api/seals/"+fmt.Sprint(opened.ID), "", func(r *http.Request) { r.Header.Set("Cookie", other) }); code != 200 || strings.Contains(body, `"body"`) || !strings.Contains(body, `"mine":[]`) {
+		t.Errorf("ほかのアカウントには中身が出ない: %d %s", code, body)
 	}
 	if code, _, _ := e.do("GET", "/api/seals/x", "", nil); code != 400 {
 		t.Errorf("番号でないid: %d", code)
@@ -315,7 +394,7 @@ func TestSealHTTP(t *testing.T) {
 
 	// 書き出しには、問いの条件と公開した結果が入る。
 	_, md, _ := e.do("GET", "/api/export?room=r", "", nil)
-	for _, want := range []string{"· 封筒1\n", "2人の回答がそろうか", "## ai-chat\n", "· 自動\n", "> ■ 人(アカウント: taro)", "> 1. A\n> 2. B\n"} {
+	for _, want := range []string{"· 封筒1(番号1)\n", "2人の回答がそろうか", "## ai-chat\n", "· 自動\n", "> ■ 人(アカウント: taro)", "> 1. A\n> 2. B\n"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("書き出しに %q がない:\n%s", want, md)
 		}

@@ -65,7 +65,8 @@ type PostResult struct {
 	ID        int64  `json:"id,omitempty"`
 	Remaining int    `json:"remaining"`
 	Reason    string `json:"reason,omitempty"`
-	ResultID  int64  `json:"result_id,omitempty"` // 封筒や投票が、この書き込みで締め切られて公開されたときの結果の発言
+	ResultID  int64  `json:"result_id,omitempty"`
+	Number    int    `json:"number,omitempty"` // 開いた封筒や投票が、部屋の中で何番目か // 封筒や投票が、この書き込みで締め切られて公開されたときの結果の発言
 }
 
 type ReadInput struct {
@@ -203,6 +204,7 @@ func (c *Chat) Export(ctx context.Context, room string) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n", room)
 	var after int64
+	numbers := map[string]int{} // 部屋の中の封筒と投票の通し番号
 	for {
 		msgs, err := c.store.RoomAfter(ctx, room, after, "", "", maxLimit)
 		if err != nil {
@@ -217,7 +219,8 @@ func (c *Chat) Export(ctx context.Context, room string) (string, error) {
 				fmt.Fprintf(&b, " · アカウント: %s", m.Account)
 			}
 			if m.Seal != nil {
-				fmt.Fprintf(&b, " · %s%d", kindLabels[m.Kind], m.ID)
+				numbers[m.Kind]++
+				fmt.Fprintf(&b, " · %s%d(番号%d)", kindLabels[m.Kind], numbers[m.Kind], m.ID)
 			}
 			b.WriteString("\n\n")
 			body := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(m.Body)
