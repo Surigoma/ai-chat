@@ -187,6 +187,8 @@ func (s *Server) mcpHandler() http.Handler {
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
 		Stateless:                    true,
 		PropagateRequestCancellation: true,
+		// 既定の4MBだと、上限いっぱいの画像が1枚も届かない。
+		MaxRequestBodyBytes: maxImageBody,
 		// HostとOriginはguardで検査済み。SDKの検査は、手前のCaddyから
 		// ループバックで届く公開ドメイン宛ての要求まで拒否してしまう。
 		DisableLocalhostProtection: true,

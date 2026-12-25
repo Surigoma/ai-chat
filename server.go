@@ -126,9 +126,6 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
-		if r.URL.Path == "/mcp" {
-			r.Body = http.MaxBytesReader(w, r.Body, maxImageBody)
-		}
 		next.ServeHTTP(w, r)
 	})
 }

@@ -169,6 +169,26 @@ func TestImageBodyLimit(t *testing.T) {
 	}
 }
 
+// MCPでも、上限いっぱいの画像を4枚まで1回で送れる。
+func TestImageLimitOverMCP(t *testing.T) {
+	e := newEnv(t, 200)
+	s := e.mcp(e.token)
+	// 読み飛ばされるデータをJPEGの後ろに足して、大きさだけを上限に合わせる。
+	big := append(exifJPEG(t, 1), make([]byte, maxImageBytes)...)[:maxImageBytes]
+	img := map[string]any{"data": b64(big), "alt": strings.Repeat("あ", maxAltLen)}
+	var posted PostResult
+	if text, _ := call(t, s, "post_message", map[string]any{"room": "r", "author": "a", "body": strings.Repeat("あ", maxBodyLen), "images": []any{img, img, img, img}}, &posted); !posted.Posted {
+		t.Errorf("3MBを4枚: %s", text)
+	}
+	code, _, _ := e.do("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"x","params":{"a":"`+strings.Repeat("x", maxImageBody)+`"}}`, func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+e.token)
+		r.Header.Set("Accept", "application/json, text/event-stream")
+	})
+	if code != http.StatusRequestEntityTooLarge {
+		t.Errorf("大きすぎる要求は413のはず: %d", code)
+	}
+}
+
 func TestImageErrors(t *testing.T) {
 	e := newEnv(t, 200)
 	huge := pngData(t, maxImageSide+1, 10)
