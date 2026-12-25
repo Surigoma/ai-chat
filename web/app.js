@@ -196,6 +196,8 @@ async function openRoom(name, messageId) {
         after = page.next_after;
       }
       room.ready = true;
+      // 読み込み中に配信が先に届くと、番号を数えたときに前の封筒がまだないことがある。
+      refreshNumbers();
     } catch (err) {
       if (current === room) $("post-error").textContent = "会話を読み込めません: " + err.message;
       return;
@@ -308,6 +310,7 @@ function renderSeal(id) {
     error.setAttribute("role", "alert");
     card.append(el("div", "status"), el("div", "actions"), error);
   }
+  card.querySelector(".badge").textContent = `${KIND[m.kind]}${ordinal(m)}`;
   const { answers, result } = sealState(id);
   const names = answers.map((a) => a.author);
   card.querySelector(".status").textContent = `${unit}済み ${answers.length}${seal.needed ? " / " + seal.needed : ""}人` + (names.length ? `: ${names.join("、")}` : "");
@@ -334,7 +337,10 @@ function renderSeal(id) {
       api(`seals/${id}`).then((st) => {
         const e = st.mine.find((x) => x.author === author);
         if (!e || card.dataset.mode !== mode) return;
+        // 枠が伸びても、末尾を見ていた人は末尾に置いたままにする。
+        const follow = atBottom();
         own.replaceChildren(el("div", "label", "あなたの" + unit), el("div", "text", poll ? `${e.choice}. ${seal.options[e.choice - 1]}` : e.body));
+        if (follow) toBottom();
       }).catch(() => {});
     } else if (poll) {
       const row = el("div", "row");
@@ -402,7 +408,9 @@ function resultCard(m) {
   const card = el("div", "card");
   const label = el("div", "label");
   const kind = r.tally ? "投票" : "封筒";
-  label.append(el("span", "badge", `${kind}${parent ? ordinal(parent) : ""}の結果`));
+  const badge = el("span", "badge", `${kind}${parent ? ordinal(parent) : ""}の結果`);
+  badge.dataset.kind = kind;
+  label.append(badge);
   const why = { all: "人数がそろいました", deadline: "締め切りになりました", early: "早めに締め切りました" }[r.reason] ?? r.reason;
   label.append(el("span", "", why));
   label.append(linkButton("問いを見る ↑", () => go(m.room, m.ref)));
@@ -433,6 +441,15 @@ function resultCard(m) {
     }
   }
   return card;
+}
+
+function refreshNumbers() {
+  for (const m of current.messages.values()) {
+    if (m.seal) renderSeal(m.id);
+    const parent = m.kind === "result" && current.messages.get(m.ref);
+    const badge = parent && $("m-" + m.id)?.querySelector(".badge");
+    if (badge) badge.textContent = `${badge.dataset.kind}${ordinal(parent)}の結果`;
+  }
 }
 
 // 名前を変えると「回答済み」の判定が変わる。

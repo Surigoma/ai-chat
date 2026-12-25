@@ -65,8 +65,8 @@ type PostResult struct {
 	ID        int64  `json:"id,omitempty"`
 	Remaining int    `json:"remaining"`
 	Reason    string `json:"reason,omitempty"`
-	ResultID  int64  `json:"result_id,omitempty"`
-	Number    int    `json:"number,omitempty"` // 開いた封筒や投票が、部屋の中で何番目か // 封筒や投票が、この書き込みで締め切られて公開されたときの結果の発言
+	ResultID  int64  `json:"result_id,omitempty"` // 封筒や投票が、この書き込みで締め切られて公開されたときの結果の発言
+	Number    int    `json:"number,omitempty"`    // 開いた封筒や投票が、部屋の中で何番目か
 }
 
 type ReadInput struct {
