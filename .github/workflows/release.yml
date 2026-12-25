@@ -1,9 +1,19 @@
-# v1.2.3 の形のタグをプッシュすると、テストしてからリリースを作る。
+# テストしてから、GoReleaserでリリースに実行ファイルを付ける。
 # auto_update を有効にしたサーバーは、このリリースに自動で入れ替わる。
+#
+# ふだんはrelease-pleaseのワークフローが、リリースPRのマージ後に呼ぶ。
+# ワークフローが付けたタグでは別のワークフローが動かないため、タグのプッシュではなく
+# 呼び出しでつなぐ。手で v1.2.3 の形のタグをプッシュしても動く。
 name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  workflow_call:
+    inputs:
+      tag:
+        description: リリースするタグ
+        required: true
+        type: string
 permissions:
   contents: write
 jobs:
@@ -13,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
           persist-credentials: false
       # 書き込み権限のあるジョブなので、ほかのジョブと共有するキャッシュは使わない。

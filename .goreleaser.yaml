@@ -14,5 +14,9 @@ archives:
 # ai-chatは更新の前に、このファイルでダウンロードした中身を確かめる。
 checksum:
   name_template: checksums.txt
+# リリースと変更履歴はrelease-pleaseが作る。GoReleaserは実行ファイルを付け足すだけにする。
+changelog:
+  disable: true
 release:
   prerelease: auto
+  mode: keep-existing

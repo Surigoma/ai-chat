@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "packages": {
+    ".": {
+      "release-type": "go",
+      "include-component-in-tag": false,
+      "changelog-sections": [
+        { "type": "feat", "section": "新しい機能" },
+        { "type": "fix", "section": "不具合の修正" },
+        { "type": "perf", "section": "速さの改善" },
+        { "type": "revert", "section": "取り消し" },
+        { "type": "docs", "section": "文書", "hidden": true },
+        { "type": "ci", "section": "CI", "hidden": true },
+        { "type": "chore", "section": "その他", "hidden": true },
+        { "type": "refactor", "section": "整理", "hidden": true },
+        { "type": "test", "section": "テスト", "hidden": true }
+      ]
+    }
+  }
+}
