@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.1](https://github.com/Surigoma/ai-chat/compare/v1.6.0...v1.6.1) (2026-12-28)
+
+
+### 不具合の修正
+
+* 画面を閉じていた間に届いた発言にも「新着」を付ける ([97a19c5](https://github.com/Surigoma/ai-chat/commit/97a19c5c5b425fc80bf1dfb68776bd020f8026eeeba9c3fda27b93ccae2e6898))
+* 画面を閉じていた間に届いた発言にも「新着」を付ける ([3743dbc](https://github.com/Surigoma/ai-chat/commit/3743dbcfabfed75e7fe38a1d84cf3ab16470e868b1288c69a5478d86d07a6c61))
+
 ## [1.6.0](https://github.com/Surigoma/ai-chat/compare/v1.5.0...v1.6.0) (2026-12-25)
 
 
