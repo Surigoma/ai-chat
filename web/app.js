@@ -11,7 +11,6 @@ let rooms = [];
 let current = null;       // {name, messages: Map<id, 発言>, ready: 履歴を読み終えたか}
 let version = null;       // 画面を開いたときのサーバーの版
 let lastId = 0;           // 配信で受け取った最後の発言
-const unread = new Set();
 let unregisterTools = () => {};
 
 class ApiError extends Error {
@@ -55,7 +54,7 @@ function showLogin() {
   stream.close();
   unregisterTools();
   // 共有の端末に会話を残さない
-  rooms = []; current = null; unread.clear();
+  rooms = []; current = null; forgetRead();
   $("log").replaceChildren(); $("rooms").replaceChildren(); $("results").replaceChildren();
   sent.clear();
   setReply(null);
@@ -106,7 +105,9 @@ $("logout").addEventListener("click", async () => {
 
 async function loadRooms() {
   const data = await api("rooms");
+  if (!me) return data.last_id; // 待つ間にログアウトした。部屋名を端末に残さない
   rooms = data.rooms;
+  recallRead(data.last_id);
   checkVersion(data.version);
   renderRooms();
   return data.last_id;
@@ -129,13 +130,67 @@ function renderRooms() {
     b.dataset.room = r.room;
     b.setAttribute("aria-current", String(r.room === current?.name));
     const name = el("span", "name", r.room);
-    if (unread.has(r.room)) name.append(el("span", "new", "新着"));
+    if (isNew(r)) name.append(el("span", "new", "新着"));
     b.append(name, el("span", "sub", `${r.messages}件 · ${time(r.last_message_at)}`));
     b.addEventListener("click", () => go(r.room));
     if (r.room === focused) queueMicrotask(() => b.focus());
     return b;
   }));
 }
+
+// どこまで読んだかを部屋ごとに端末へ残し、画面を閉じていた間に届いた発言にも新着を付ける。
+// 記録のない部屋は、この端末で最初に開いたときの最後の発言(base)まで読んだとみなす。初めて
+// 開いたときに全部の部屋が新着になるのを防ぎ、その後にできた部屋には新着が付く。
+const READ = "read";
+let read = null;          // {base, upTo: Map<部屋名, 読んだ最後の発言の番号>}
+const readUpTo = (room) => read.upTo.get(room) ?? read.base;
+
+// 自分が画面から書いた発言で終わっている部屋は、ほかの端末で読んだとみなす。
+const isOwn = (m) => m.via === "human" && m.account === me.account;
+// 開いている部屋の新しい発言は、会話のほうの「新着あり」で知らせる。
+const isNew = (r) => r.room !== current?.name && !r.last_own && r.last_id > readUpTo(r.room);
+
+// 端末に残した所を読む。ほかのタブで読み進めた分も合わせ、戻ることはない。
+function mergeRead() {
+  const saved = store.get(READ);
+  if (saved.account !== me.account || !Array.isArray(saved.upTo)) return null;
+  if (read) for (const [room, id] of saved.upTo) if (id > readUpTo(room)) read.upTo.set(room, id);
+  return saved;
+}
+function recallRead(last) {
+  if (read) return;
+  const saved = mergeRead();
+  // 番号が戻っていたら、サーバーの記録が作り直されている。
+  read = saved && saved.base <= last ? { base: saved.base, upTo: new Map(saved.upTo) } : { base: last, upTo: new Map() };
+  for (const room of read.upTo.keys()) if (!rooms.some((r) => r.room === room)) read.upTo.delete(room);
+  saveRead();
+}
+function saveRead() { store.set(READ, { account: me.account, base: read.base, upTo: [...read.upTo] }); }
+function forgetRead() {
+  read = null;
+  localStorage.removeItem(READ);
+}
+
+// 開いている部屋を、出ている最後の発言まで読んだことにする。画面が裏にある間と、
+// 上のほうを読み返している間に届いた発言は、見るまで読んだことにしない。
+function markRead() {
+  if (!read || !current?.ready || !pinned || document.hidden) return;
+  const id = Number($("log").lastElementChild?.dataset.id);
+  if (!(id > readUpTo(current.name))) return;
+  mergeRead();
+  read.upTo.set(current.name, id);
+  saveRead();
+}
+document.addEventListener("visibilitychange", markRead);
+addEventListener("storage", (e) => {
+  if (!read || (e.key !== READ && e.key !== null)) return;
+  if (e.newValue === null) { // ほかのタブでログアウトした。こちらが書き戻さないよう、すぐに確かめる
+    api("me").catch(() => {});
+    return;
+  }
+  mergeRead();
+  renderRooms();
+});
 
 let roomsTimer;
 function refreshRooms() {
@@ -184,7 +239,6 @@ async function openRoom(name, messageId) {
     $("post-error").textContent = "";
   }
   const room = current;
-  unread.delete(name);
   $("app").classList.add("in-room");
   $("empty").hidden = true;
   $("room").hidden = false;
@@ -832,6 +886,7 @@ function toBottom() {
   lastTop = $("log").scrollTop;
   $("jump").hidden = true;
   if (current) renderInfo();
+  markRead();
 }
 $("jump").addEventListener("click", toBottom);
 $("log").addEventListener("scroll", () => {
@@ -842,6 +897,7 @@ $("log").addEventListener("scroll", () => {
   else if (top < lastTop - 1) pinned = false;
   lastTop = top;
   if (pinned) $("jump").hidden = true;
+  markRead();
 });
 // 画像や投票の欄を開いたり、スマホのキーボードが出たりしても、末尾を見ていた人は末尾に置く。
 new ResizeObserver(() => { if (current && pinned) toBottom(); }).observe($("log"));
@@ -855,15 +911,15 @@ function receive(m) {
       renderInfo();
       if (follow) toBottom(); else if (current.ready) $("jump").hidden = false;
     }
-  } else {
-    unread.add(m.room);
   }
   // 一覧の件数と順番はその場で直し、少し後にサーバーの値で確かめる。
   const i = rooms.findIndex((r) => r.room === m.room);
-  if (i >= 0 && rooms[i].last_message_at < m.created_at) {
+  if (i >= 0 && rooms[i].last_id < m.id) {
     const [r] = rooms.splice(i, 1);
     if (counted(m)) r.messages++;
     r.last_message_at = m.created_at;
+    r.last_id = m.id;
+    r.last_own = isOwn(m);
     rooms.unshift(r);
     renderRooms();
   }

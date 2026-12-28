@@ -520,6 +520,49 @@ func TestEvents(t *testing.T) {
 	}
 }
 
+// 画面は、部屋ごとの最後の発言から、閉じていた間の新着を見分ける。
+func TestRoomsLast(t *testing.T) {
+	e := newEnv(t, 200)
+	e.account("jiro")
+	post := func(room, account, via string, replyTo int64) int64 {
+		t.Helper()
+		r, err := e.chat.Post(context.Background(), account, via, PostInput{Room: room, Author: "a", Body: "x", ReplyTo: replyTo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	first := post("他人の返信", "taro", "human", 0)
+	post("自分のAI", "taro", "human", 0)
+	want := map[string]webRoom{
+		"他人の返信": {LastID: post("他人の返信", "jiro", "mcp", first)},
+		"自分のAI": {LastID: post("自分のAI", "taro", "mcp", 0)},
+		"他人":    {LastID: post("他人", "jiro", "human", 0)},
+	}
+	post("自分", "jiro", "human", 0)
+	want["自分"] = webRoom{LastID: post("自分", "taro", "human", 0), LastOwn: true}
+
+	code, body, _ := e.do("GET", "/api/rooms", "", nil)
+	var got struct {
+		Rooms  []webRoom `json:"rooms"`
+		LastID int64     `json:"last_id"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil || code != 200 || len(got.Rooms) != len(want) {
+		t.Fatal(code, body, err)
+	}
+	for _, r := range got.Rooms {
+		if w := want[r.Room.Room]; r.LastID != w.LastID || r.LastOwn != w.LastOwn {
+			t.Errorf("%s: last_id=%d last_own=%v、期待は%d %v", r.Room.Room, r.LastID, r.LastOwn, w.LastID, w.LastOwn)
+		}
+	}
+	if got.LastID != want["自分"].LastID {
+		t.Errorf("全体のlast_id: %d", got.LastID)
+	}
+	if out, _ := call(t, e.mcp(e.token), "list_rooms", nil, nil); strings.Contains(out, "last_id") {
+		t.Errorf("画面用の値がAIのツールに出ている: %v", out)
+	}
+}
+
 // 更新の後に古いCSSやJSが使われないよう、URLに中身から求めた版を付ける。
 func TestStaticVersioned(t *testing.T) {
 	e := newEnv(t, 200)
