@@ -130,7 +130,8 @@ function definitions(api) {
       }, ["rooms", "version", "rules_version"]),
       run: async (_, signal) => {
         const { rooms, version, rules_version } = await api("rooms", { signal });
-        return { rooms, version, rules_version };
+        // 画面が新着を見分けるための値は、MCPの同名ツールにそろえて外す。
+        return { rooms: rooms.map(({ last_id, last_own, ...room }) => room), version, rules_version };
       },
     },
   ];

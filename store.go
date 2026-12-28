@@ -99,6 +99,11 @@ type Room struct {
 	Messages      int    `json:"messages"`
 	Participants  int    `json:"participants"`
 	LastMessageAt string `json:"last_message_at"`
+
+	// 最後の発言。画面が新着を見分けるのに使い、AIのツールには出さない。
+	lastID      int64
+	lastAccount string
+	lastVia     string
 }
 
 var errRoomFull = errors.New("room is full")
@@ -288,9 +293,9 @@ func (s *Store) LastID(ctx context.Context) (id int64, err error) {
 }
 
 func (s *Store) Rooms(ctx context.Context) ([]Room, error) {
-	// SQLiteでは、MAX(id) と並べた created_at はその最大の行の値になる。
+	// SQLiteでは、MAX(id) と並べた created_at などはその最大の行の値になる。
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT room, SUM`+countedSQL+`, COUNT(DISTINCT CASE WHEN via <> 'system' THEN account || char(10) || author END), MAX(id) AS last, created_at
+		SELECT room, SUM`+countedSQL+`, COUNT(DISTINCT CASE WHEN via <> 'system' THEN account || char(10) || author END), MAX(id) AS last, created_at, account, via
 		FROM messages GROUP BY room ORDER BY last DESC`)
 	if err != nil {
 		return nil, err
@@ -299,8 +304,7 @@ func (s *Store) Rooms(ctx context.Context) ([]Room, error) {
 	out := []Room{}
 	for rows.Next() {
 		var r Room
-		var last int64
-		if err := rows.Scan(&r.Room, &r.Messages, &r.Participants, &last, &r.LastMessageAt); err != nil {
+		if err := rows.Scan(&r.Room, &r.Messages, &r.Participants, &r.lastID, &r.LastMessageAt, &r.lastAccount, &r.lastVia); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

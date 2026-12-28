@@ -261,7 +261,14 @@ func intParam(q url.Values, name string) (*int, error) {
 	return &n, nil
 }
 
-func (s *Server) rooms(w http.ResponseWriter, r *http.Request, _ string) {
+// webRoom は、画面が新着を見分けるための値を添えた部屋。
+type webRoom struct {
+	Room
+	LastID  int64 `json:"last_id"`  // 最後の発言の番号
+	LastOwn bool  `json:"last_own"` // 最後の発言を、同じアカウントの人が画面から書いたか
+}
+
+func (s *Server) rooms(w http.ResponseWriter, r *http.Request, account string) {
 	// 配信の開始位置を先に取る。間に届いた発言は配信で重複しうるが、抜けることはない。
 	last, err := s.store.LastID(r.Context())
 	if err != nil {
@@ -269,10 +276,15 @@ func (s *Server) rooms(w http.ResponseWriter, r *http.Request, _ string) {
 		return
 	}
 	out, err := s.chat.Rooms(r.Context())
+	rooms := make([]webRoom, len(out.Rooms)) // JSONで null ではなく [] にする
+	for i, room := range out.Rooms {
+		rooms[i] = webRoom{room, room.lastID, room.lastAccount == account && room.lastVia == "human"}
+	}
 	reply(w, r, struct {
-		RoomsResult
+		Rooms []webRoom `json:"rooms"`
+		ServerInfo
 		LastID int64 `json:"last_id"`
-	}{out, last}, err)
+	}{rooms, out.ServerInfo, last}, err)
 }
 
 func (s *Server) read(w http.ResponseWriter, r *http.Request, account string) {
